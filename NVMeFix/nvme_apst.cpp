@@ -43,6 +43,32 @@ NVMeFixPlugin::APSTState NVMeFixPlugin::applyAPST(ControllerEntry& entry, const 
 	return enabled ? APSTState::Enabled : APSTState::Disabled;
 }
 
+/*
+ * linux/drivers/nvme/host/core.c:nvme_apst_get_transition_time
+ * Each tier is used at most once, by the deepest state that fits it, so higher-power
+ * states step down to the cheap state quickly and reach the slower one only after a
+ * longer idle period.
+ */
+bool NVMeFixPlugin::apstTransitionTime(const ControllerEntry& entry, uint64_t total_latency_us,
+									   uint64_t& transition_ms, unsigned& last_index) {
+	if (total_latency_us <= entry.apst_primary_latency_tol_us) {
+		if (last_index == 1)
+			return false;
+		last_index = 1;
+		transition_ms = entry.apst_primary_timeout_ms;
+		return true;
+	}
+	if (entry.apst_secondary_timeout_ms &&
+		total_latency_us <= entry.apst_secondary_latency_tol_us) {
+		if (last_index <= 2)
+			return false;
+		last_index = 2;
+		transition_ms = entry.apst_secondary_timeout_ms;
+		return true;
+	}
+	return false;
+}
+
 /* linux/drivers/nvme/host/core.c:nvme_configure_apst */
 IOReturn NVMeFixPlugin::configureAPST(ControllerEntry& entry, const NVMe::nvme_id_ctrl* ctrl,
 									 bool& enabled) {
@@ -68,6 +94,8 @@ IOReturn NVMeFixPlugin::configureAPST(ControllerEntry& entry, const NVMe::nvme_i
 	if (entry.apstAllowed()) {
 		uint64_t target {0};
 		uint64_t max_lat_us {0};
+		unsigned last_lt_index {~0u};
+		const bool tiered = entry.apst_primary_timeout_ms && entry.apst_primary_latency_tol_us;
 
 		/*
 		* Walk through all states from lowest- to highest-power.
@@ -104,8 +132,14 @@ IOReturn NVMeFixPlugin::configureAPST(ControllerEntry& entry, const NVMe::nvme_i
 			 * This state is good.  Use it as the APST idle
 			 * target for higher power states.
 			 */
-			uint64_t transition_ms = total_latency_us + 19;
-			transition_ms /= 20;
+			uint64_t transition_ms;
+			if (tiered) {
+				if (!apstTransitionTime(entry, total_latency_us, transition_ms, last_lt_index))
+					continue;
+			} else {
+				transition_ms = total_latency_us + 19;
+				transition_ms /= 20;
+			}
 			if (transition_ms > (1ull << 24) - 1)
 				transition_ms = (1ull << 24) - 1;
 

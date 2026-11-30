@@ -245,6 +245,17 @@ private:
 		bool removed {false}; // Protected by the entry lock.
 		NVMe::nvme_quirks quirks {NVMe::NVME_QUIRK_NONE};
 		uint64_t ps_max_latency_us {100000};
+		/*
+		 * Two-tier APST policy (Linux 5.12+ defaults). A state whose entry plus exit latency
+		 * fits the primary tolerance is entered after the primary timeout, one that fits the
+		 * secondary tolerance after the secondary timeout; slower states are never used, so a
+		 * burst of I/O after a short pause never waits for a deep state to exit.
+		 * A zero primary timeout or tolerance selects the legacy 50x-latency formula.
+		 */
+		uint64_t apst_primary_timeout_ms {100};
+		uint64_t apst_secondary_timeout_ms {2000};
+		uint64_t apst_primary_latency_tol_us {15000};
+		uint64_t apst_secondary_latency_tol_us {100000};
 		IOPMPowerState* powerStates {nullptr};
 		size_t nstates {0};
 		uint8_t operationalPS[32] {}; // Indexed by nonzero IOKit ordinal minus one.
@@ -282,6 +293,8 @@ private:
 	IOReturn identify(ControllerEntry&,IOBufferMemoryDescriptor*&);
 	APSTState applyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*);
 	IOReturn configureAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, bool& enabled);
+	static bool apstTransitionTime(const ControllerEntry&, uint64_t total_latency_us,
+								   uint64_t& transition_ms, unsigned& last_index);
 	IOReturn APSTenabled(ControllerEntry&, bool&);
 	IOReturn dumpAPST(ControllerEntry&, int npss);
 	IOReturn NVMeFeatures(ControllerEntry&, unsigned fid, unsigned* dword11, IOBufferMemoryDescriptor* desc,

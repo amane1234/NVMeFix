@@ -1,5 +1,10 @@
 NVMeFix Changelog
 =================
+#### v1.1.4
+- Switched APST to the Linux two-tier idle policy for lower wake-up latency (`-nvmefapstlegacy` restores the old formula)
+- Added `apst-*` device properties to tune APST timeouts and latency tolerances
+- Fixed active power management state table, APST error reporting and controller lifecycle handling
+
 #### v1.1.3
 - Added constants for macOS 26 support
 

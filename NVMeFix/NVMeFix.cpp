@@ -266,6 +266,12 @@ void NVMeFixPlugin::handleController(ControllerEntry& entry) {
 	/* First get quirks based on PCI device */
 	entry.quirks = NVMe::quirksForController(entry.controller);
 	propertyFromParent(entry.controller, "ps-max-latency-us", entry.ps_max_latency_us);
+	propertyFromParent(entry.controller, "apst-primary-timeout-ms", entry.apst_primary_timeout_ms);
+	propertyFromParent(entry.controller, "apst-secondary-timeout-ms", entry.apst_secondary_timeout_ms);
+	propertyFromParent(entry.controller, "apst-primary-latency-tol-us", entry.apst_primary_latency_tol_us);
+	propertyFromParent(entry.controller, "apst-secondary-latency-tol-us", entry.apst_secondary_latency_tol_us);
+	if (checkKernelArgument("-nvmefapstlegacy"))
+		entry.apst_primary_timeout_ms = 0;
 
 	IOBufferMemoryDescriptor* identifyDesc {nullptr};
 

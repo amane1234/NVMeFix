@@ -107,6 +107,7 @@ struct NVMeFixPlugin {
     void setActivePM(ControllerEntry&, bool);
     APSTState applyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*);
     IOReturn configureAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, bool&);
+    static bool apstTransitionTime(const ControllerEntry&, uint64_t, uint64_t&, unsigned&);
     IOReturn APSTenabled(ControllerEntry&, bool&);
     IOReturn dumpAPST(ControllerEntry&, int);
     ControllerEntry* entryForController(IOService*) const;
@@ -188,8 +189,10 @@ int main() {
         Drive drive;
         drive.start();
         assert(drive.subscribed && drive.published == 1 && !drive.entry.activePM);
-        assert(drive.table.entries[0] == (200U << 8 | 3U << 3));
-        assert(drive.table.entries[4] == (10050U << 8 | 5U << 3));
+        // SN580: PS3 (4 ms round trip) after 100 ms, PS4 (16 ms) after 2 s, PS5 (201 ms) never.
+        for (int ps = 0; ps <= 2; ++ps) assert(drive.table.entries[ps] == (100U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == (2000U << 8 | 4U << 3));
+        assert(drive.table.entries[4] == 0 && drive.table.entries[5] == 0);
         auto acquisitions = plugin.lck->acquisitions;
         drive.tickle();
         assert(acquisitions == plugin.lck->acquisitions && !drive.proxy()->registrations);
@@ -297,6 +300,42 @@ int main() {
         atomic_store(&stop, true);
         io.join();
         assert(plugin.activePMControllers == 0 && drive.references == 1);
+    }
+    {
+        // Legacy formula (-nvmefapstlegacy): idle time is 50x the round-trip latency.
+        Drive drive;
+        drive.entry.apst_primary_timeout_ms = 0;
+        drive.start();
+        assert(drive.table.entries[0] == (200U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == (800U << 8 | 4U << 3));
+        assert(drive.table.entries[4] == (10050U << 8 | 5U << 3));
+    }
+    {
+        // Device-property overrides: wider secondary tolerance admits PS5 instead of PS4.
+        Drive drive;
+        drive.entry.apst_primary_timeout_ms = 50;
+        drive.entry.apst_secondary_timeout_ms = 5000;
+        drive.entry.apst_secondary_latency_tol_us = 250000;
+        drive.start();
+        for (int ps = 0; ps <= 2; ++ps) assert(drive.table.entries[ps] == (50U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == (5000U << 8 | 5U << 3));
+        assert(drive.table.entries[4] == (5000U << 8 | 5U << 3));
+    }
+    {
+        // Secondary tier disabled: only the primary state is used.
+        Drive drive;
+        drive.entry.apst_secondary_timeout_ms = 0;
+        drive.start();
+        assert(drive.table.entries[0] == (100U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == 0 && drive.table.entries[4] == 0);
+    }
+    {
+        // No state within either tolerance: APST off, active PM takes over.
+        Drive drive;
+        drive.entry.apst_primary_latency_tol_us = 1000;
+        drive.entry.apst_secondary_latency_tol_us = 2000;
+        drive.start();
+        assert(!drive.enabled && drive.published == 0 && drive.entry.activePM);
     }
     assert(plugin.activePMControllers == 0 && plugin.controllers.empty());
 }
