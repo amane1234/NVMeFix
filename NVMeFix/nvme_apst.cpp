@@ -20,6 +20,7 @@
 
 #include "Log.hpp"
 #include "NVMeFixPlugin.hpp"
+#include "nvmefix_core.h"
 
 /* The latency limit for the current power source (ps-max-latency-us-ac/-battery), else ps-max-latency-us */
 uint64_t NVMeFixPlugin::latencyLimit(const ControllerEntry& entry) const {
@@ -103,6 +104,21 @@ IOReturn NVMeFixPlugin::configureAPST(ControllerEntry& entry, const NVMe::nvme_i
 	memset(apstTable, 0, sizeof(*apstTable));
 	int max_ps {-1};
 	const uint64_t latencyLimitUs = latencyLimit(entry);
+#if defined(NVMEFIX_RUST)
+	if (apstAllowed(entry)) {
+		nvmefix_apst apst;
+		nvmefix_apst_table(reinterpret_cast<const uint8_t *>(ctrl), sizeof(*ctrl),
+						   entry.quirks & NVMe::nvme_quirks::NVME_QUIRK_NO_DEEPEST_PS, latencyLimitUs, minIdleTimeMs, &apst);
+		static_assert(sizeof(apst.entries) == sizeof(apstTable->entries), "APST table size");
+		lilu_os_memcpy(apstTable->entries, apst.entries, sizeof(apst.entries));
+		max_ps = apst.max_ps;
+		if (max_ps == -1)
+			DBGLOG(Log::APST, "No non-operational states are available");
+		else
+			DBGLOG(Log::APST, "APST enabled: max PS = %d, max round-trip latency = %lluus\n",
+				max_ps, apst.max_lat_us);
+	}
+#else
 	if (apstAllowed(entry)) {
 		uint64_t target {0};
 		uint64_t max_lat_us {0};
@@ -172,6 +188,7 @@ IOReturn NVMeFixPlugin::configureAPST(ControllerEntry& entry, const NVMe::nvme_i
 			DBGLOG(Log::APST, "APST enabled: max PS = %d, max round-trip latency = %lluus\n",
 				max_ps, max_lat_us);
 	}
+#endif
 
 	// A zero table must replace any policy left in the controller, even when
 	// the latency limit is positive but excludes every non-operational state.

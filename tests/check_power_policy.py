@@ -1,5 +1,6 @@
 """Run the kext's APST and active-PM paths against a simulated controller."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 
@@ -28,10 +29,16 @@ with tempfile.TemporaryDirectory() as tmp:
         + section(registry, "bool NVMeFixPlugin::terminatedNotificationHandler(", "/**")
         + section(registry, "NVMeFixPlugin::ControllerEntry* NVMeFixPlugin::entryForController", "static const char *")
     )
-    for config, flags in (("Release", []), ("Debug", ["-DDEBUG"])):
-        binary = work / config
+    # The C++ of the sources (NVMEFIX_RUST_NO) and the same methods with NVMeFixCoreRust
+    obj = work / "nvmefix_core.o"
+    subprocess.run(["./build-object.sh"], cwd=tests.parent / "NVMeFixCoreRust", check=True,
+                   env={**os.environ, "OUT": str(obj)}, stdout=subprocess.DEVNULL)
+    rust = ["-include", str(source / "nvmefix_core.h"), "-Dlilu_os_memcpy=memcpy"]
+    for config, flags, link in (("Release", ["-DNVMEFIX_RUST_NO"], []), ("Debug", ["-DDEBUG", "-DNVMEFIX_RUST_NO"], []),
+                                ("Release Rust", rust, [str(obj)]), ("Debug Rust", ["-DDEBUG", *rust], [str(obj)])):
+        binary = work / config.replace(" ", "_")
         subprocess.run(["clang++", "-std=c++17", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
                         *flags, "-I", str(source), "-I", tmp,
-                        str(tests / "power_policy.cpp"), "-o", str(binary)], check=True)
+                        str(tests / "power_policy.cpp"), *link, "-o", str(binary)], check=True)
         subprocess.run([binary], check=True)
         print(f"{config} power policy checks passed")

@@ -22,6 +22,15 @@ Unfortunately, some issues cannot be fixed purely by a kernel-side driver. For e
 11,1 EFI includes an old version of NVMHCI DXE driver that causes a hang when resuming from
 hibernation with full disk encryption on.
 
+Building
+--------
+
+The APST table, the quirk tables and the ASPM L1.2 programming are written in Rust in `NVMeFixCoreRust` and
+are used by default; see `NVMeFix/nvmefix_core.h`. This needs [Rust](https://rustup.rs) with the
+`x86_64-apple-darwin` target (the build adds it with `rustup` when missing). To build without Rust, with the
+original C++: `xcodebuild -configuration Release NVMEFIX_RUST=NO`. The tests in `tests/` (`python3
+tests/check_core.py` and the others) compare the two.
+
 Installation
 ------------
 

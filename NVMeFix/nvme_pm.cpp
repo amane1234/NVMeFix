@@ -18,6 +18,7 @@
 
 #include "Log.hpp"
 #include "NVMeFixPlugin.hpp"
+#include "nvmefix_core.h"
 
 /**
 * For Apple Controllers, AppleNVMeController toggles self-refresh for low-power states, and
@@ -160,10 +161,19 @@ void NVMeFixPlugin::PM::resetDetected(ControllerEntry& entry) {
 
 bool NVMeFixPlugin::PM::registerPowerStates(ControllerEntry& entry, const NVMe::nvme_id_ctrl* ctrl) {
 	unsigned op {};
-	
+#if defined(NVMEFIX_RUST)
+	uint8_t operational[32] {};
+	auto count = nvmefix_operational_states(reinterpret_cast<const uint8_t *>(ctrl), sizeof(*ctrl), operational);
+	if (count < 0) {
+		SYSLOG(Log::PM, "Invalid power state data");
+		return false;
+	}
+	op = static_cast<unsigned>(count);
+#else
 	for (int state = ctrl->npss; state >= 0; state--)
 		if (!(ctrl->psd[state].flags & NVMe::NVME_PS_FLAGS_NON_OP_STATE))
 			op++;
+#endif
 
 	entry.nstates = op + 1; // IOPM state zero precedes the operational states.
 	entry.powerStates = new IOPMPowerState[entry.nstates];
@@ -186,11 +196,16 @@ bool NVMeFixPlugin::PM::registerPowerStates(ControllerEntry& entry, const NVMe::
 	 * to set unsupported state.
 	 */
 	size_t idx {1};
+#if defined(NVMEFIX_RUST)
+	for (unsigned i = 0; i < op; i++) {
+		entry.operationalPS[idx - 1] = operational[i];
+#else
 	for (int state = ctrl->npss; state >= 0; state--) {
 		if (ctrl->psd[state].flags & NVMe::NVME_PS_FLAGS_NON_OP_STATE)
 			continue;
 
 		entry.operationalPS[idx - 1] = static_cast<uint8_t>(state);
+#endif
 		auto& ps = entry.powerStates[idx];
 		ps = {kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 		/**

@@ -206,6 +206,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2FF3E71723AE1DA100D8CDEB /* Build configuration list for PBXNativeTarget "NVMeFix" */;
 			buildPhases = (
+				4E564D45464958525553540A /* Build Rust core */,
 				2F7736C623AE2BF500C87C16 /* Sources */,
 				2F77375E23AE405A00C87C16 /* Frameworks */,
 				CE3C855723C40360006E72F5 /* Archive */,
@@ -252,6 +253,26 @@
 /* End PBXProject section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		4E564D45464958525553540A /* Build Rust core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(PROJECT_DIR)/NVMeFixCoreRust/target/obj/nvmefix_core.o",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "# The Rust core (NVMeFixCoreRust): APST table, quirk tables and ASPM L1.2 programming, see NVMeFix/nvmefix_core.h.\n# Build with NVMEFIX_RUST=NO (xcodebuild ... NVMEFIX_RUST=NO) to use the C++ instead: then an empty object takes\n# the place of the Rust one.\nobj=\"${PROJECT_DIR}/NVMeFixCoreRust/target/obj/nvmefix_core.o\"\nif [ \"${NVMEFIX_RUST:-YES}\" = \"NO\" ]; then\n  mkdir -p \"$(dirname \"$obj\")\"\n  echo \"\" | xcrun clang -x c -arch x86_64 -c - -o \"$obj\" || exit 1\n  exit 0\nfi\nexport PATH=\"$HOME/.cargo/bin:/usr/local/bin:/opt/homebrew/bin:$PATH\"\nif ! command -v cargo >/dev/null; then\n  echo \"error: cargo not found: install Rust (https://rustup.rs) or build with NVMEFIX_RUST=NO\"\n  exit 1\nfi\nif command -v rustup >/dev/null && ! rustup target list --installed | grep -qx x86_64-apple-darwin; then\n  rustup target add x86_64-apple-darwin || exit 1\nfi\ncd \"${PROJECT_DIR}/NVMeFixCoreRust\" && OUT=\"$obj\" TARGET=x86_64-apple-darwin ./build-object.sh\n";
+		};
 		CE3C855723C40360006E72F5 /* Archive */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -414,6 +435,7 @@
 				GCC_ENABLE_KERNEL_DEVELOPMENT = NO;
 				GCC_GENERATE_DEBUGGING_SYMBOLS = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
+					"NVMEFIX_RUST_$(NVMEFIX_RUST)=1",
 					"MODULE_VERSION=$(MODULE_VERSION)",
 					"PRODUCT_NAME=$(PRODUCT_NAME)",
 					"MACH_ASSERT=1",
@@ -448,7 +470,11 @@
 					"-Wno-ossharedptr-misuse",
 					"-Wno-vla",
 				);
-				OTHER_LDFLAGS = "-static";
+				NVMEFIX_RUST = YES;
+				OTHER_LDFLAGS = (
+					"-static",
+					"$(PROJECT_DIR)/NVMeFixCoreRust/target/obj/nvmefix_core.o",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.acidanthera.NVMeFix;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				WRAPPER_EXTENSION = kext;
@@ -469,6 +495,7 @@
 				GCC_ENABLE_FLOATING_POINT_LIBRARY_CALLS = NO;
 				GCC_ENABLE_KERNEL_DEVELOPMENT = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
+					"NVMEFIX_RUST_$(NVMEFIX_RUST)=1",
 					"PRODUCT_NAME=$(PRODUCT_NAME)",
 					"MODULE_VERSION=$(MODULE_VERSION)",
 				);
@@ -502,7 +529,11 @@
 					"-Wno-ossharedptr-misuse",
 					"-Wno-vla",
 				);
-				OTHER_LDFLAGS = "-static";
+				NVMEFIX_RUST = YES;
+				OTHER_LDFLAGS = (
+					"-static",
+					"$(PROJECT_DIR)/NVMeFixCoreRust/target/obj/nvmefix_core.o",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = org.acidanthera.NVMeFix;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRIP_STYLE = "non-global";

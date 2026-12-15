@@ -1,0 +1,32 @@
+[package]
+name = "nvmefix_core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.nvmefix_core]
+path = ".."
+
+# not part of the parent crate's build
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "identify"
+path = "fuzz_targets/identify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "l1ss"
+path = "fuzz_targets/l1ss.rs"
+test = false
+doc = false
+bench = false

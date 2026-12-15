@@ -14,6 +14,7 @@
 
 #include "Log.hpp"
 #include "nvme_quirks.hpp"
+#include "nvmefix_core.h"
 
 #include <IOKit/IORegistryEntry.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -68,6 +69,8 @@ struct pci_device_id {
 
 namespace NVMe {
 
+#if !defined(NVMEFIX_RUST)
+// The tables are in NVMeFixCoreRust/src/quirks.rs; these stay for a build with NVMEFIX_RUST=NO
 static constexpr struct pci_device_id nvme_id_table[] = {
 	{ 0x8086, 0x0953,
 		NVME_QUIRK_STRIPE_SIZE |
@@ -133,6 +136,7 @@ static constexpr struct pci_device_id nvme_id_table[] = {
 #endif
 	{ 0, }
 };
+#endif
 
 /**
  * FIXME: This will only work with Clover
@@ -222,6 +226,11 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 		}
 	}
 
+#if defined(NVMEFIX_RUST)
+	static_assert(sizeof(vendorName) == sizeof(productName) && sizeof(vendorName) == sizeof(boardName), "OEM buffers");
+	ret |= nvmefix_board_quirks(vendor, device, foundVendor ? vendorName : nullptr, foundProduct ? productName : nullptr,
+								foundBoard ? boardName : nullptr, sizeof(vendorName));
+#else
 	if (vendor == 0x144d && device == 0xa802 && foundProduct && foundVendor) {
 		/*
 		 * Several Samsung devices seem to drop off the PCIe bus
@@ -245,6 +254,7 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 															!strcmp(boardName, "PRIME Z370-A")))
 			ret |=  NVME_QUIRK_NO_APST;
 	}
+#endif
 
 	if (platform)
 		platform->release();
@@ -271,15 +281,20 @@ nvme_quirks quirksForController(IOService* controller) {
 	}
 
 	unsigned ret = NVME_QUIRK_NONE;
+#if defined(NVMEFIX_RUST)
+	ret |= nvmefix_pci_quirks(vendor, device);
+#else
 	for (const auto& entry : nvme_id_table)
 		if (vendor == entry.vendor && device == entry.device)
 			ret |= entry.driver_data;
+#endif
 
 	ret |= check_vendor_combination_bug(vendor, device);
 
 	return static_cast<nvme_quirks>(ret);
 }
 
+#if !defined(NVMEFIX_RUST)
 struct nvme_core_quirk_entry {
 	/*
 	 * NVMe model and firmware strings are padded with spaces.  For
@@ -379,10 +394,13 @@ static bool id_ctrl_match(const char* str, const char (&id_str)[S]) {
 
 	return true;
 }
+#endif
 
 nvme_quirks quirksForController(uint16_t vid, mn_ref_t mn, fr_ref_t fr) {
 	unsigned ret {NVME_QUIRK_NONE};
-
+#if defined(NVMEFIX_RUST)
+	ret |= nvmefix_core_quirks(vid, mn, sizeof(mn), fr, sizeof(fr));
+#else
 	for (const auto& entry : core_quirks) {
 		auto match {true};
 		match &= !entry.vid || entry.vid == vid;
@@ -393,6 +411,7 @@ nvme_quirks quirksForController(uint16_t vid, mn_ref_t mn, fr_ref_t fr) {
 			ret |= entry.quirks;
 	}
 
+#endif
 	return static_cast<nvme_quirks>(ret);
 }
 }

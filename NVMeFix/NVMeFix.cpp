@@ -32,6 +32,22 @@
 #include "Log.hpp"
 #include "NVMeFixPlugin.hpp"
 #include "pcie_l1ss.hpp"
+#include "nvmefix_core.h"
+
+#if defined(NVMEFIX_RUST)
+// NVMeFixCoreRust has these values and layouts built in
+static_assert(sizeof(NVMe::nvme_id_ctrl) == 4096 && offsetof(NVMe::nvme_id_ctrl, npss) == 263 &&
+			  offsetof(NVMe::nvme_id_ctrl, psd) == 2048 && sizeof(NVMe::nvme_id_power_state) == 32 &&
+			  offsetof(NVMe::nvme_id_power_state, flags) == 3 && offsetof(NVMe::nvme_id_power_state, entry_lat) == 4 &&
+			  offsetof(NVMe::nvme_id_power_state, exit_lat) == 8 && NVMe::NVME_PS_FLAGS_NON_OP_STATE == 2,
+			  "identify data (apst.rs)");
+static_assert(sizeof(NVMe::nvme_feat_auto_pst) == 32 * sizeof(uint64_t), "APST table (apst.rs)");
+static_assert(sizeof(nvmefix_l1ss_timing) == sizeof(L1SS::Timing) &&
+			  static_cast<uint32_t>(L1SS::Result::LinkLost) == 7 && static_cast<uint32_t>(L1SS::Result::Enabled) == 0,
+			  "L1SS layout (l1ss.rs)");
+static_assert(NVMe::NVME_QUIRK_NO_APST == (1 << 4) && NVMe::NVME_QUIRK_NO_DEEPEST_PS == (1 << 5) &&
+			  NVMe::NVME_QUIRK_SIMPLE_SUSPEND == (1 << 10), "quirk bits (quirks.rs)");
+#endif
 
 static NVMeFixPlugin plugin;
 
@@ -334,6 +350,19 @@ struct PCIPort {
 	uint16_t read16(uint16_t off) { return pci->configRead16(configSpace(pci, off), off & 0xFF); }
 	void write16(uint16_t off, uint16_t v) { pci->configWrite16(configSpace(pci, off), off & 0xFF, v); }
 
+#if defined(NVMEFIX_RUST)
+	/* The accessors for nvmefix_l1ss_enable() */
+	nvmefix_l1ss_port port() {
+		return nvmefix_l1ss_port {
+			this, pcie, l1ss,
+			[](void* p, uint16_t off) { return static_cast<PCIPort*>(p)->read16(off); },
+			[](void* p, uint16_t off) { return static_cast<PCIPort*>(p)->read32(off); },
+			[](void* p, uint16_t off, uint16_t v) { static_cast<PCIPort*>(p)->write16(off, v); },
+			[](void* p, uint16_t off, uint32_t v) { static_cast<PCIPort*>(p)->write32(off, v); },
+		};
+	}
+#endif
+
 	bool find(IOPCIDevice* device) {
 		pci = device;
 		UInt8 offset = 0;
@@ -363,8 +392,22 @@ bool NVMeFixPlugin::configureL12(IOService* controller, bool quiet) {
 		return false;
 	PCIPort parent, child;
 	L1SS::Timing timing;
+#if defined(NVMEFIX_RUST)
+	auto result = L1SS::Result::Unsupported;
+	if (parent.find(bridge) && child.find(ssd)) {
+		auto rparent = parent.port(), rchild = child.port();
+		nvmefix_l1ss_timing rtiming {};
+		result = static_cast<L1SS::Result>(nvmefix_l1ss_enable(&rparent, &rchild, &rtiming));
+		timing.ctl1 = rtiming.ctl1;
+		timing.ctl2 = rtiming.ctl2;
+		timing.thresholdUs = rtiming.threshold_us;
+		timing.powerOnUs = rtiming.power_on_us;
+		timing.commonModeUs = rtiming.common_mode_us;
+	}
+#else
 	auto result = parent.find(bridge) && child.find(ssd) ?
 		L1SS::enableASPML12(parent, child, timing) : L1SS::Result::Unsupported;
+#endif
 	if (quiet && result == L1SS::Result::AlreadyEnabled)
 		return false;
 	controller->setProperty("nvmef-l1ss-status", L1SS::describe(result));
