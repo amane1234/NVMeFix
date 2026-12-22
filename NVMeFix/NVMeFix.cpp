@@ -741,7 +741,7 @@ IOReturn NVMeFixPlugin::powerSourceChanged(void* target, void*, UInt32 type, IOS
 	auto plugin = static_cast<NVMeFixPlugin*>(target);
 	auto property = provider->copyProperty(kIOPMPSExternalConnectedKey);
 	auto connected = OSDynamicCast(OSBoolean, property);
-	int ac = connected ? connected->isTrue() : -1;
+	int ac = connected != nullptr ? connected == kOSBooleanTrue : -1;
 	if (property)
 		property->release();
 	if (atomic_exchange_explicit(&plugin->onAC, ac, memory_order_acq_rel) != ac)
@@ -756,7 +756,7 @@ void NVMeFixPlugin::powerSourceUpdated() {
 		auto entry = controllers[i];
 		auto pm = static_cast<NVMePMProxy*>(__atomic_load_n(&entry->pm, __ATOMIC_ACQUIRE));
 		if (pm && (entry->ac_latency_us != UINT64_MAX || entry->battery_latency_us != UINT64_MAX))
-			pm->scheduleRetry(0, __atomic_load_n(&entry->generation, __ATOMIC_ACQUIRE));
+			pm->scheduleNewLimit(__atomic_load_n(&entry->generation, __ATOMIC_ACQUIRE));
 	}
 	IOLockUnlock(lck);
 }
@@ -845,8 +845,11 @@ fail:
 		matchingNotifier->remove();
 	if (terminationNotifier)
 		terminationNotifier->remove();
-	for (size_t i = 0; i < controllers.size(); ++i)
-		delete controllers[i];
+	while (controllers.size() > 0) {
+		auto entry = controllers[controllers.size() - 1];
+		controllers.erase(controllers.size() - 1);
+		delete entry;
+	}
 	controllers.deinit();
 	if (lck)
 		IOLockFree(lck);

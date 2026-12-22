@@ -226,7 +226,7 @@ private:
 							return false;
 						}
 						offs = static_cast<mach_vm_address_t>(disp + add);
-						DBGLOG(Log::Disasm, "Offset 0x%x for %s", offs, name);
+						DBGLOG(Log::Disasm, "Offset 0x%llx for %s", offs, name);
 						return true;
 					}
 
@@ -399,11 +399,14 @@ public:
 	bool initWork();
 	bool scheduleAck(unsigned long ordinal);
 	bool scheduleRetry(uint32_t delayMs, uint32_t generation);
+	/* The APST latency limit changed: apply it at once, with a fresh set of retries */
+	bool scheduleNewLimit(uint32_t generation);
 	void applyPowerState(unsigned long ordinal);
 private:
 	thread_call_t ackCall {nullptr}, retryCall {nullptr};
 	unsigned long pendingOrdinal {0};
 	uint32_t retryGeneration {0};
+	bool newLimit {false};
 	static void ackWork(thread_call_param_t, thread_call_param_t);
 	static void retryWork(thread_call_param_t, thread_call_param_t);
 };

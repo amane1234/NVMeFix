@@ -1,6 +1,10 @@
 NVMeFix Changelog
 =================
 #### v1.1.4
+- Fixed the OEM names written by OpenCore never being read, so the Dell and ASUS board quirks did not apply
+- Fixed OEM names found in the device tree being discarded by the NVRAM fallback, and cut by one character without a NUL
+- A change of power source gets a fresh set of APST retries
+- Fixed two Clang analyzer warnings and mismatched log format specifiers
 - Validate the private IONVMeFamily layout: disassembled member offsets must use a positive displacement, stay aligned and distinct, and fit the loaded `AppleNVMeRequest` and `IONVMeController` classes; requests must be `AppleNVMeRequest` objects. An unexpected layout disables NVMe commands (or only the ANS2 workaround) instead of writing to the wrong field
 - Locate `activityTickle` in IOService's vtable instead of a fixed slot and only route it when IONVMeController's slot holds the expected function; without the hook only active power management is disabled
 - Finish a `setPowerState` that finds the controller busy on a worker and acknowledge it afterwards, instead of reporting a power state that was never set; replay activity tickles that found the controller busy

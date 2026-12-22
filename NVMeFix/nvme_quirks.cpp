@@ -155,9 +155,10 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 		auto ret = OSDynamicCast(OSData, platform->getProperty(name));
 	
 		if (ret && ret->getLength() > 0 && ret->getBytesNoCopy()) {
-			auto sz = min(ret->getLength(), sizeof(res));
+			// The data may or may not include a NUL: keep every byte and add one
+			auto sz = min(ret->getLength(), sizeof(res) - 1);
 			lilu_os_memcpy(res, ret->getBytesNoCopy(), sz);
-			res[sz - 1] = '\0';
+			res[sz] = '\0';
 			DBGLOG(Log::Quirks, "Found %s = %s", name, res);
 
 			return true;
@@ -173,10 +174,10 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 		uint64_t szRead {sizeof(res)};
 		auto status = ser->getVariable(name, &EfiRuntimeServices::LiluVendorGuid, &attr, &szRead, res);
 		if (status != EFI_SUCCESS)
-			DBGLOG(Log::Quirks, "Failed to find LiluVendorGuid:%s", name);
+			DBGLOG(Log::Quirks, "Failed to read an EFI OEM variable");
 		else {
 			res[min(sizeof(res) - 1, szRead)] = '\0';
-			DBGLOG(Log::Quirks, "Found LiluVendorGuid:%s = %s", name, res);
+			DBGLOG(Log::Quirks, "Found EFI OEM variable %s", res);
 		}
 		
 		return status == EFI_SUCCESS;
@@ -184,7 +185,8 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 	
 	auto getNVRAMProp = [](auto& storage, auto name, auto& res) {
 		uint32_t szRead {sizeof(res)};
-		auto data = storage.read(name, szRead);
+		// OpenCore writes the bare string, without the header Lilu's other options expect
+		auto data = storage.read(name, szRead, NVStorage::OptRaw);
 		if (!data) {
 			DBGLOG(Log::Quirks, "Failed to find LiluVendorGuid:%s", name);
 			return false;
@@ -204,25 +206,36 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 		foundProduct = getStrProp(platform, "OEMProduct", productName);
 		foundVendor = getStrProp(platform, "OEMVendor", vendorName);
 		foundBoard = getStrProp(platform, "OEMBoard", boardName);
-	} if (!foundProduct || !foundVendor || !foundBoard) {
+	}
+
+	// Each source only fills in what the earlier ones lacked
+	if (!foundProduct || !foundVendor || !foundBoard) {
 		DBGLOG(Log::Quirks, "Reading OEM info from NVRAM");
 
 		NVStorage storage;
 		if (storage.init()) {
-			foundProduct = getNVRAMProp(storage, "oem-product", productName);
-			foundVendor = getNVRAMProp(storage, "oem-vendor", vendorName);
-			foundBoard = getNVRAMProp(storage, "oem-board", boardName);
+			if (!foundProduct)
+				foundProduct = getNVRAMProp(storage, NVRAM_PREFIX(LILU_VENDOR_GUID, "oem-product"), productName);
+			if (!foundVendor)
+				foundVendor = getNVRAMProp(storage, NVRAM_PREFIX(LILU_VENDOR_GUID, "oem-vendor"), vendorName);
+			if (!foundBoard)
+				foundBoard = getNVRAMProp(storage, NVRAM_PREFIX(LILU_VENDOR_GUID, "oem-board"), boardName);
 
 			storage.deinit();
-		} else {
-			auto ser = EfiRuntimeServices::get();
-			if (!ser)
-				DBGLOG(Log::Quirks, "Failed to get EFI services");
-			else {
+		}
+	}
+
+	if (!foundProduct || !foundVendor || !foundBoard) {
+		auto ser = EfiRuntimeServices::get();
+		if (!ser)
+			DBGLOG(Log::Quirks, "Failed to get EFI services");
+		else {
+			if (!foundProduct)
 				foundProduct = getEFIProp(ser, u"oem-product", productName);
+			if (!foundVendor)
 				foundVendor = getEFIProp(ser, u"oem-vendor", vendorName);
+			if (!foundBoard)
 				foundBoard = getEFIProp(ser, u"oem-board", boardName);
-			}
 		}
 	}
 

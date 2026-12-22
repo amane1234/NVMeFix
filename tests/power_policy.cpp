@@ -219,10 +219,12 @@ struct NVMePMProxy : IOService {
     bool initWork();
     bool scheduleAck(unsigned long);
     bool scheduleRetry(uint32_t, uint32_t);
+    bool scheduleNewLimit(uint32_t);
     void applyPowerState(unsigned long);
     thread_call_t ackCall = nullptr, retryCall = nullptr;
     unsigned long pendingOrdinal = 0;
     uint32_t retryGeneration = 0;
+    bool newLimit = false;
     static void ackWork(thread_call_param_t, thread_call_param_t);
     static void retryWork(thread_call_param_t, thread_call_param_t);
 };
@@ -463,6 +465,17 @@ int main() {
         atomic_store(&plugin.onAC, -1);
         drive.wake();
         assert(drive.enabled && drive.table.entries[4] == (10050U << 8 | 5U << 3));
+    }
+    {
+        // A new latency limit gets its own retries after the earlier ones ran out.
+        Drive drive;
+        drive.rejectSet = true;
+        drive.start();
+        while (drive.retryPending()) runPending();
+        assert(drive.entry.apstRetries == NVMeFixPlugin::PM::maxRetries);
+        drive.proxy()->scheduleNewLimit(drive.entry.generation);
+        runPending();
+        assert(drive.retryPending() && drive.retryDelay() == 1000 && drive.entry.apstRetries == 1);
     }
     {
         // Without the root domain no proxy is created.

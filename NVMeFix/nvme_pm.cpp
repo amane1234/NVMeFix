@@ -218,12 +218,12 @@ bool NVMeFixPlugin::PM::registerPowerStates(ControllerEntry& entry, const NVMe::
 		/* In non-operational state device is not usable and we may sleep */
 		ps.capabilityFlags |= kIOPMPreventIdleSleep;
 		ps.capabilityFlags |= kIOPMDeviceUsable;
-		DBGLOG(Log::PM, "Setting ps %u capabilityFlags 0x%x", idx, ps.capabilityFlags);
+		DBGLOG(Log::PM, "Setting ps %zu capabilityFlags 0x%lx", idx, ps.capabilityFlags);
 		idx++;
 	}
 
 	assert(idx == entry.nstates);
-	DBGLOG(Log::PM, "Publishing %u states", entry.nstates);
+	DBGLOG(Log::PM, "Publishing %zu states", entry.nstates);
 	
 	auto status = entry.pm->registerPowerDriver(entry.pm, entry.powerStates, entry.nstates);
 	if (status != kIOReturnSuccess) {
@@ -276,6 +276,11 @@ bool NVMePMProxy::scheduleRetry(uint32_t delayMs, uint32_t generation) {
 	if (pending)
 		release();
 	return true;
+}
+
+bool NVMePMProxy::scheduleNewLimit(uint32_t generation) {
+	__atomic_store_n(&newLimit, true, __ATOMIC_RELEASE);
+	return scheduleRetry(0, generation);
 }
 
 // The entry lock is held.
@@ -365,6 +370,8 @@ void NVMePMProxy::retryWork(thread_call_param_t param0, thread_call_param_t) {
 	IOLockLock(entry->lck);
 	auto identify = entry->identify ?
 		static_cast<const NVMe::nvme_id_ctrl*>(entry->identify->getBytesNoCopy()) : nullptr;
+	if (__atomic_exchange_n(&proxy->newLimit, false, __ATOMIC_ACQ_REL))
+		entry->apstRetries = 0;
 	// Work scheduled for an earlier generation is superseded by the policy applied for the new one.
 	if (!entry->removed && identify &&
 		__atomic_load_n(&proxy->retryGeneration, __ATOMIC_ACQUIRE) == entry->generation &&
@@ -376,11 +383,11 @@ void NVMePMProxy::retryWork(thread_call_param_t param0, thread_call_param_t) {
 
 IOReturn NVMePMProxy::powerStateDidChangeTo(IOPMPowerFlags capabilities, unsigned long stateNumber,
 											IOService *whatDevice) {
-	DBGLOG(Log::PM, "powerStateDidChangeTo 0x%x", stateNumber);
+	DBGLOG(Log::PM, "powerStateDidChangeTo 0x%lx", stateNumber);
 
 	/* FIXME: Should we ignore PAUSE->ACTIVE transition? */
 	if (!(capabilities & kIOPMDeviceUsable)) {
-		DBGLOG(Log::PM, "Ignoring transition to non-usable state 0x%x", stateNumber);
+		DBGLOG(Log::PM, "Ignoring transition to non-usable state 0x%lx", stateNumber);
 		return kIOPMAckImplied;
 	}
 
