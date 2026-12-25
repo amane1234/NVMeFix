@@ -33,10 +33,18 @@ typedef struct {
 	uint64_t max_lat_us;  /* the longest round trip latency of the targets */
 } nvmefix_apst;
 
+/* The idle times of the APST table: Linux' two tiers, or the legacy formula (the round trip latency / 20, at
+ * least min_idle_ms) when the primary timeout or tolerance is 0. A secondary timeout of 0 disables that tier. */
+typedef struct {
+	uint64_t primary_timeout_ms, secondary_timeout_ms;
+	uint64_t primary_latency_tol_us, secondary_latency_tol_us;
+	uint64_t min_idle_ms;
+} nvmefix_apst_policy;
+
 /* id_ctrl: the Identify Controller data (struct nvme_id_ctrl, size bytes). false, with an empty table, for a
- * buffer shorter than 4096 bytes or an NPSS of 32 or more. */
+ * buffer shorter than 4096 bytes, an NPSS of 32 or more, or a NULL policy. */
 bool nvmefix_apst_table(const uint8_t *id_ctrl, size_t size, bool no_deepest_ps, uint64_t latency_limit_us,
-						uint64_t min_idle_ms, nvmefix_apst *out);
+						const nvmefix_apst_policy *policy, nvmefix_apst *out);
 
 /* The operational power states from the lowest-power to the highest into states[32]: their number, -1 for
  * invalid identify data. */

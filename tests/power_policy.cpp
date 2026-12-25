@@ -174,6 +174,7 @@ struct NVMeFixPlugin {
     APSTState applyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*);
     IOReturn configureAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, bool&, IOBufferMemoryDescriptor*);
     IOReturn verifyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, const IOBufferMemoryDescriptor*, bool&, bool&);
+    static bool apstTransitionTime(const ControllerEntry&, uint64_t, uint64_t&, unsigned&);
     IOReturn APSTenabled(ControllerEntry&, bool&);
     IOReturn dumpAPST(ControllerEntry&, int);
     ControllerEntry* entryForController(IOService*) const;
@@ -272,8 +273,10 @@ int main() {
         Drive drive;
         drive.start();
         assert(drive.subscribed && drive.published == 1 && !drive.entry.activePM);
-        assert(drive.table.entries[0] == (200U << 8 | 3U << 3));
-        assert(drive.table.entries[4] == (10050U << 8 | 5U << 3));
+        // SN580: PS3 (4 ms round trip) after 100 ms, PS4 (16 ms) after 2 s, PS5 (201 ms) never.
+        for (int ps = 0; ps <= 2; ++ps) assert(drive.table.entries[ps] == (100U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == (2000U << 8 | 4U << 3));
+        assert(drive.table.entries[4] == 0 && drive.table.entries[5] == 0);
         auto acquisitions = plugin.lck->acquisitions;
         drive.tickle();
         assert(acquisitions == plugin.lck->acquisitions && !drive.proxy()->registrations);
@@ -417,8 +420,9 @@ int main() {
         assert(drive.sets == sets);
     }
     {
-        // A non-operational state without latencies still waits the 100 ms minimum.
+        // Legacy formula: a non-operational state without latencies still waits the 100 ms minimum.
         Drive drive;
+        drive.entry.apst_primary_timeout_ms = 0;
         drive.id->psd[3].exit_lat = drive.id->psd[3].entry_lat = 0;
         drive.start();
         assert(drive.table.entries[0] == (100U << 8 | 3U << 3));
@@ -454,17 +458,17 @@ int main() {
     {
         // The latency limit follows the power source when an override exists.
         Drive drive;
-        drive.entry.ac_latency_us = 10000;
+        drive.entry.ac_latency_us = 5000; // Excludes PS4 (6 ms to exit).
         drive.entry.battery_latency_us = 2499;
         atomic_store(&plugin.onAC, 0);
         drive.start();
         assert(!drive.enabled && drive.entry.activePM);
         atomic_store(&plugin.onAC, 1);
         drive.wake();
-        assert(drive.enabled && !drive.entry.activePM && drive.table.entries[4] == 0);
+        assert(drive.enabled && !drive.entry.activePM && drive.table.entries[0] && drive.table.entries[3] == 0);
         atomic_store(&plugin.onAC, -1);
         drive.wake();
-        assert(drive.enabled && drive.table.entries[4] == (10050U << 8 | 5U << 3));
+        assert(drive.enabled && drive.table.entries[3] == (2000U << 8 | 4U << 3));
     }
     {
         // A new latency limit gets its own retries after the earlier ones ran out.
@@ -504,6 +508,42 @@ int main() {
         drive.start();
         assert(!drive.entry.activePM && !drive.proxy()->registrations);
         plugin.tickleHooked = true;
+    }
+    {
+        // Legacy formula (-nvmefapstlegacy): idle time is 50x the round-trip latency.
+        Drive drive;
+        drive.entry.apst_primary_timeout_ms = 0;
+        drive.start();
+        assert(drive.table.entries[0] == (200U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == (800U << 8 | 4U << 3));
+        assert(drive.table.entries[4] == (10050U << 8 | 5U << 3));
+    }
+    {
+        // Device-property overrides: wider secondary tolerance admits PS5 instead of PS4.
+        Drive drive;
+        drive.entry.apst_primary_timeout_ms = 50;
+        drive.entry.apst_secondary_timeout_ms = 5000;
+        drive.entry.apst_secondary_latency_tol_us = 250000;
+        drive.start();
+        for (int ps = 0; ps <= 2; ++ps) assert(drive.table.entries[ps] == (50U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == (5000U << 8 | 5U << 3));
+        assert(drive.table.entries[4] == (5000U << 8 | 5U << 3));
+    }
+    {
+        // Secondary tier disabled: only the primary state is used.
+        Drive drive;
+        drive.entry.apst_secondary_timeout_ms = 0;
+        drive.start();
+        assert(drive.table.entries[0] == (100U << 8 | 3U << 3));
+        assert(drive.table.entries[3] == 0 && drive.table.entries[4] == 0);
+    }
+    {
+        // No state within either tolerance: APST off, active PM takes over.
+        Drive drive;
+        drive.entry.apst_primary_latency_tol_us = 1000;
+        drive.entry.apst_secondary_latency_tol_us = 2000;
+        drive.start();
+        assert(!drive.enabled && drive.published == 0 && drive.entry.activePM);
     }
     assert(plugin.activePMControllers == 0 && plugin.controllers.empty() && threadCalls.empty());
 }

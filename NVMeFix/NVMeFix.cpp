@@ -42,6 +42,7 @@ static_assert(sizeof(NVMe::nvme_id_ctrl) == 4096 && offsetof(NVMe::nvme_id_ctrl,
 			  offsetof(NVMe::nvme_id_power_state, exit_lat) == 8 && NVMe::NVME_PS_FLAGS_NON_OP_STATE == 2,
 			  "identify data (apst.rs)");
 static_assert(sizeof(NVMe::nvme_feat_auto_pst) == 32 * sizeof(uint64_t), "APST table (apst.rs)");
+static_assert(sizeof(nvmefix_apst_policy) == 5 * sizeof(uint64_t), "APST policy (apst.rs)");
 static_assert(sizeof(nvmefix_l1ss_timing) == sizeof(L1SS::Timing) &&
 			  static_cast<uint32_t>(L1SS::Result::LinkLost) == 7 && static_cast<uint32_t>(L1SS::Result::Enabled) == 0,
 			  "L1SS layout (l1ss.rs)");
@@ -537,6 +538,12 @@ void NVMeFixPlugin::handleController(ControllerEntry& entry) {
 	propertyFromParent(entry.controller, "ps-max-latency-us", entry.ps_max_latency_us);
 	propertyFromParent(entry.controller, "ps-max-latency-us-ac", entry.ac_latency_us);
 	propertyFromParent(entry.controller, "ps-max-latency-us-battery", entry.battery_latency_us);
+	propertyFromParent(entry.controller, "apst-primary-timeout-ms", entry.apst_primary_timeout_ms);
+	propertyFromParent(entry.controller, "apst-secondary-timeout-ms", entry.apst_secondary_timeout_ms);
+	propertyFromParent(entry.controller, "apst-primary-latency-tol-us", entry.apst_primary_latency_tol_us);
+	propertyFromParent(entry.controller, "apst-secondary-latency-tol-us", entry.apst_secondary_latency_tol_us);
+	if (checkKernelArgument("-nvmefapstlegacy"))
+		entry.apst_primary_timeout_ms = 0;
 	if (entry.ac_latency_us != UINT64_MAX || entry.battery_latency_us != UINT64_MAX)
 		watchPowerSource();
 

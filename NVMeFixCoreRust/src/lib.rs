@@ -55,11 +55,12 @@ pub unsafe extern "C" fn nvmefix_apst_table(
     size: usize,
     no_deepest_ps: bool,
     latency_limit_us: u64,
-    min_idle_ms: u64,
+    policy: *const apst::Policy,
     out: *mut apst::Apst,
 ) -> bool {
     let Some(out) = out.as_mut() else { return false };
-    match apst::table(bytes(id_ctrl, size), no_deepest_ps, latency_limit_us, min_idle_ms) {
+    let table = policy.as_ref().and_then(|p| apst::table(bytes(id_ctrl, size), no_deepest_ps, latency_limit_us, p));
+    match table {
         Some(t) => {
             *out = t;
             true

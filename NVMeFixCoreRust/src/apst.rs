@@ -61,13 +61,50 @@ impl Default for Apst {
     }
 }
 
+/// nvmefix_apst_policy in nvmefix_core.h: how long the controller idles before it enters a state
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Policy {
+    pub primary_timeout_ms: u64,
+    pub secondary_timeout_ms: u64,
+    pub primary_latency_tol_us: u64,
+    pub secondary_latency_tol_us: u64,
+    /// the shortest idle time of the legacy formula
+    pub min_idle_ms: u64,
+}
+
+impl Policy {
+    /// Linux' two tiers, or the legacy formula without a primary timeout or tolerance
+    fn tiered(&self) -> bool {
+        self.primary_timeout_ms != 0 && self.primary_latency_tol_us != 0
+    }
+
+    /// The tier (1 or 2) of a round trip latency and its idle time, None for a state that is too slow
+    fn tier(&self, total_latency_us: u64) -> Option<(u32, u64)> {
+        if total_latency_us <= self.primary_latency_tol_us {
+            Some((1, self.primary_timeout_ms))
+        } else if self.secondary_timeout_ms != 0 && total_latency_us <= self.secondary_latency_tol_us {
+            Some((2, self.secondary_timeout_ms))
+        } else {
+            None
+        }
+    }
+
+    /// Latency / 20; no reported latency would give an idle time of 0, so the minimum applies.
+    fn legacy(&self, total_latency_us: u64) -> u64 {
+        total_latency_us.div_ceil(20).max(self.min_idle_ms)
+    }
+}
+
 /// The APST table for a controller that may use APST. no_deepest: NVME_QUIRK_NO_DEEPEST_PS. A state is a target
-/// when it is non-operational and its exit latency is within latency_limit_us; its idle time is its round trip
-/// latency / 20, at least min_idle_ms. None for identify data without a valid NPSS.
-pub fn table(id: &[u8], no_deepest: bool, latency_limit_us: u64, min_idle_ms: u64) -> Option<Apst> {
+/// when it is non-operational, its exit latency is within latency_limit_us and the policy has an idle time for
+/// its round trip latency. Each tier is used once, by the deepest state that fits it (Linux'
+/// nvme_apst_get_transition_time()). None for identify data without a valid NPSS.
+pub fn table(id: &[u8], no_deepest: bool, latency_limit_us: u64, policy: &Policy) -> Option<Apst> {
     let (npss, psd) = states(id)?;
     let mut t = Apst::default();
     let mut target = 0u64;
+    let mut last_tier = u32::MAX;
 
     // From the lowest-power state to the highest: lower-numbered states use more power.
     for state in (0..=npss).rev() {
@@ -87,12 +124,19 @@ pub fn table(id: &[u8], no_deepest: bool, latency_limit_us: u64, min_idle_ms: u6
             continue;
         }
         let total_latency_us = exit_latency_us + psd[state].entry_lat as u64;
-        let mut transition_ms = total_latency_us.div_ceil(20);
-        // No reported latency would give an idle time of 0: use the minimum instead.
-        if transition_ms < min_idle_ms {
-            transition_ms = min_idle_ms;
-        }
-        transition_ms = transition_ms.min((1 << 24) - 1);
+        let transition_ms = if policy.tiered() {
+            match policy.tier(total_latency_us) {
+                // from the lowest-power state up, a tier is only followed by a faster one
+                Some((tier, ms)) if tier < last_tier => {
+                    last_tier = tier;
+                    ms
+                }
+                _ => continue,
+            }
+        } else {
+            policy.legacy(total_latency_us)
+        };
+        let transition_ms = transition_ms.min((1 << 24) - 1);
         target = ((state as u64) << 3) | (transition_ms << 8);
         if t.max_ps == -1 {
             t.max_ps = state as i32;
@@ -132,11 +176,45 @@ mod tests {
         v
     }
 
+    const LEGACY: Policy = Policy {
+        primary_timeout_ms: 0,
+        secondary_timeout_ms: 2000,
+        primary_latency_tol_us: 15_000,
+        secondary_latency_tol_us: 100_000,
+        min_idle_ms: 100,
+    };
+    const LINUX: Policy = Policy { primary_timeout_ms: 100, ..LEGACY };
+
+    #[test]
+    fn two_tiers() {
+        // WD SN580: round trips of 4, 16 and 201 ms
+        let op = (0, 0, 0);
+        let d = id(5, &[op, op, op, (2, 1500, 2500), (2, 10000, 6000), (2, 176_000, 25_000)]);
+        let t = table(&d, false, 100_000, &LINUX).unwrap();
+        assert_eq!(t.entries[..6], [3 << 3 | 100 << 8, 3 << 3 | 100 << 8, 3 << 3 | 100 << 8, 4 << 3 | 2000 << 8, 0, 0]);
+        assert_eq!((t.max_ps, t.max_lat_us), (4, 16_000));
+        // a wider secondary tolerance: PS5 takes the tier, PS4 is skipped
+        let t = table(&d, false, 100_000, &Policy { secondary_latency_tol_us: 250_000, ..LINUX }).unwrap();
+        assert_eq!((t.max_ps, t.entries[3], t.entries[4]), (5, 5 << 3 | 2000 << 8, 5 << 3 | 2000 << 8));
+        // no secondary tier, then no state within a tolerance
+        let t = table(&d, false, 100_000, &Policy { secondary_timeout_ms: 0, ..LINUX }).unwrap();
+        assert_eq!((t.max_ps, t.entries[0], t.entries[3]), (3, 3 << 3 | 100 << 8, 0));
+        let narrow = Policy { primary_latency_tol_us: 1000, secondary_latency_tol_us: 2000, ..LINUX };
+        assert_eq!(table(&d, false, 100_000, &narrow), Some(Apst::default()));
+        // two states within the primary tolerance: only the deeper one is used
+        let d = id(3, &[op, op, (2, 100, 100), (2, 2000, 2000)]);
+        let t = table(&d, false, 100_000, &LINUX).unwrap();
+        assert_eq!(t.entries[..4], [3 << 3 | 100 << 8, 3 << 3 | 100 << 8, 3 << 3 | 100 << 8, 0]);
+        // a zero tolerance selects the legacy formula, too
+        let zero = Policy { primary_latency_tol_us: 0, ..LINUX };
+        assert_eq!(table(&d, false, 100_000, &zero), table(&d, false, 100_000, &LEGACY));
+    }
+
     #[test]
     fn samsung_like() {
         // PS0-2 operational, PS3 (entry 2000, exit 1200) and PS4 (entry 500, exit 9500) non-operational
         let d = id(4, &[(0, 0, 0), (0, 0, 0), (0, 0, 0), (2, 2000, 1200), (2, 500, 9500)]);
-        let t = table(&d, false, 100_000, 100).unwrap();
+        let t = table(&d, false, 100_000, &LEGACY).unwrap();
         assert_eq!(t.max_ps, 4);
         // PS3 goes to PS4 after 500 ms (10000 / 20); PS0-2 go to PS3 after 160 ms (3200 / 20)
         assert_eq!(t.entries[3], 4 << 3 | 500 << 8);
@@ -144,15 +222,15 @@ mod tests {
         assert_eq!(t.entries[4], 0);
         assert_eq!(t.max_lat_us, 10000);
         // a tight limit leaves only PS3, which gets the 100 ms minimum
-        let t = table(&d, false, 2000, 100).unwrap();
+        let t = table(&d, false, 2000, &LEGACY).unwrap();
         assert_eq!((t.max_ps, t.entries[0], t.entries[3]), (3, 3 << 3 | 160 << 8, 0));
-        let t = table(&d, true, 100_000, 100).unwrap();
+        let t = table(&d, true, 100_000, &LEGACY).unwrap();
         assert_eq!(t.max_ps, 3);
         let mut ops = [0u8; MAX_STATES];
         assert_eq!(operational(&d, &mut ops), Some(3));
         assert_eq!(&ops[..3], &[2, 1, 0]);
         // invalid NPSS or a short buffer
-        assert!(table(&id(32, &[]), false, 1, 100).is_none());
-        assert!(table(&d[..4095], false, 1, 100).is_none());
+        assert!(table(&id(32, &[]), false, 1, &LEGACY).is_none());
+        assert!(table(&d[..4095], false, 1, &LEGACY).is_none());
     }
 }

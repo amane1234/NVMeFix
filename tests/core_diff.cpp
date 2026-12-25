@@ -48,13 +48,23 @@ static void checkPowerStates() {
         ps.exit_lat = latency();
     }
     bool valid = ctrl->npss < 32;
-    RefEntry entry {chance(30) ? (unsigned long long)NVMe::NVME_QUIRK_NO_DEEPEST_PS : 0};
+    // Linux' defaults, the legacy formula, or any timeouts and tolerances
+    RefEntry entry {chance(30) ? (unsigned long long)NVMe::NVME_QUIRK_NO_DEEPEST_PS : 0, 100, 2000, 15000, 100000};
+    if (chance(30)) entry.apst_primary_timeout_ms = 0;
+    if (chance(40)) {
+        uint64_t* tiers[] = {&entry.apst_primary_timeout_ms, &entry.apst_secondary_timeout_ms,
+                             &entry.apst_primary_latency_tol_us, &entry.apst_secondary_latency_tol_us};
+        for (auto tier : tiers)
+            *tier = chance(20) ? 0 : chance(10) ? UINT64_MAX : chance(80) ? below(200000) : rnd();
+    }
     uint64_t limit = chance(10) ? 0 : chance(10) ? UINT64_MAX : chance(50) ? below(200000) : rnd();
     uint64_t minIdle = chance(80) ? 100 : below(1000);
 
+    nvmefix_apst_policy policy {entry.apst_primary_timeout_ms, entry.apst_secondary_timeout_ms,
+                                entry.apst_primary_latency_tol_us, entry.apst_secondary_latency_tol_us, minIdle};
     nvmefix_apst rust;
     bool ok = nvmefix_apst_table(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl),
-                                 entry.quirks & NVMe::NVME_QUIRK_NO_DEEPEST_PS, limit, minIdle, &rust);
+                                 entry.quirks & NVMe::NVME_QUIRK_NO_DEEPEST_PS, limit, &policy, &rust);
     CHECK(ok == valid, "npss %u", ctrl->npss);
     if (valid) {
         NVMe::nvme_feat_auto_pst table {};
@@ -72,7 +82,8 @@ static void checkPowerStates() {
         CHECK(rust.max_ps == -1, "invalid table");
     }
     // a short buffer
-    CHECK(!nvmefix_apst_table(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl) - 1, false, 1, 1, &rust), "short");
+    CHECK(!nvmefix_apst_table(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl) - 1, false, 1, &policy, &rust), "short");
+    CHECK(!nvmefix_apst_table(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl), false, 1, nullptr, &rust), "no policy");
     free(ctrl);
 }
 

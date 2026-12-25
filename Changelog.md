@@ -18,6 +18,8 @@ NVMeFix Changelog
 - Report ASPM and PCIe L1 PM Substates support and state of the SSD and its bridge (`nvmef-aspm-*`, `nvmef-l1ss-*`), and LTR state and maximum latencies (`nvmef-ltr*`)
 - Added opt-in ASPM L1.2 (`nvme-aspm-l12` SSD property, or `-nvmefl1ss` for all SSDs) with Linux' L1.2 timing and LTR, read back with rollback, and reapplied after power transitions without republishing an unchanged link
 - Added APST quirks from Linux: Kingston SKC2000, ZHITAI TiPro5000/TiPro7000, Solidigm P44 Pro and Samsung Portable SSD X5 (no deepest power state), Kioxia CD6-V KCD6XVUL6T40 (no APST)
+- Switched APST to the Linux two-tier idle policy for lower wake-up latency (`-nvmefapstlegacy` restores the old formula)
+- Added `apst-*` device properties to tune APST timeouts and latency tolerances
 
 #### v1.1.3
 - Added constants for macOS 26 support

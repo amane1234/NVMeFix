@@ -76,6 +76,20 @@ latency is 100000 microseconds, and may be overriden via little-endian 8-byte pr
 `IOService:/AppleACPIPlatformExpert/PCI0@0/AppleACPIPCI/RP06@1C,5/IOPP/SSD0@0`). If set to 0, APST
 will be disabled completely.
 
+APST idle timeouts follow the two-tier policy used by Linux 5.12+. A non-operational state whose
+entry plus exit latency is within 15000 microseconds is entered after 100 ms of idle, one within
+100000 microseconds after 2000 ms, and slower states are not used for autonomous transitions. This
+keeps the controller out of deep states with long exit latencies during short I/O pauses. The values
+may be overridden with little-endian 8-byte properties of the parent PCI device:
+`apst-primary-timeout-ms`, `apst-secondary-timeout-ms`, `apst-primary-latency-tol-us` and
+`apst-secondary-latency-tol-us`. Setting `apst-secondary-timeout-ms` to 0 disables the second tier.
+
+`-nvmefapstlegacy` (or `apst-primary-timeout-ms` set to 0) restores the previous policy, which
+uses every eligible state with an idle time of 50 times its round-trip latency.
+
+A state must also fit `ps-max-latency-us`, so a limit above 100000 only reaches slower states together with
+a higher `apst-secondary-latency-tol-us` or the previous policy.
+
 `ps-max-latency-us-ac` and `ps-max-latency-us-battery` properties (same format, on the same PCI device)
 replace `ps-max-latency-us` while the Mac runs on AC power or on battery, for example a lower limit on
 AC for responsiveness and a higher one on battery for deeper idle states. APST is reconfigured when the

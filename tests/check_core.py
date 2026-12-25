@@ -55,7 +55,9 @@ generated = "\n".join([
     + fallback(quirks, "nvmefix_core_quirks(vid, mn") + "\treturn ret;\n}",
     "}",
     # the APST loop of configureAPST()
-    "struct RefEntry { unsigned long long quirks; };",
+    "struct RefEntry {\n\tunsigned long long quirks;\n\tuint64_t apst_primary_timeout_ms, apst_secondary_timeout_ms,\n"
+    "\t\tapst_primary_latency_tol_us, apst_secondary_latency_tol_us;\n};\nusing ControllerEntry = RefEntry;",
+    between(apst, "bool NVMeFixPlugin::apstTransitionTime(", "#endif").replace("bool NVMeFixPlugin::", "static bool "),
     "static bool apstAllowed(const RefEntry&) { return true; }",
     "static int refApst(RefEntry& entry, const NVMe::nvme_id_ctrl* ctrl, NVMe::nvme_feat_auto_pst* apstTable,\n"
     "\t\tuint64_t latencyLimitUs, uint64_t minIdleTimeMs) {\n\tint max_ps {-1};\n"
