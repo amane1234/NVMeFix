@@ -43,8 +43,10 @@ bool NVMeFixPlugin::PM::init(ControllerEntry& entry, const NVMe::nvme_id_ctrl* c
 	}
 
 	auto proxy = new NVMePMProxy();
-	if (!proxy)
+	if (!proxy) {
+		SYSLOG(Log::PM, "Failed to allocate NVMePMProxy");
 		return false;
+	}
 	if (!proxy->init() || !proxy->initWork()) {
 		DBGLOG(Log::PM, "Failed to init IOService");
 		proxy->release();
@@ -170,6 +172,10 @@ bool NVMeFixPlugin::PM::registerPowerStates(ControllerEntry& entry, const NVMe::
 	}
 	op = static_cast<unsigned>(count);
 #else
+	if (ctrl->npss > 31) {
+		SYSLOG(Log::PM, "Invalid NPSS");
+		return false;
+	}
 	for (int state = ctrl->npss; state >= 0; state--)
 		if (!(ctrl->psd[state].flags & NVMe::NVME_PS_FLAGS_NON_OP_STATE))
 			op++;
@@ -178,6 +184,7 @@ bool NVMeFixPlugin::PM::registerPowerStates(ControllerEntry& entry, const NVMe::
 	entry.nstates = op + 1; // IOPM state zero precedes the operational states.
 	entry.powerStates = new IOPMPowerState[entry.nstates];
 	if (!entry.powerStates) {
+		entry.nstates = 0;
 		SYSLOG(Log::PM, "Failed to allocate power state buffer");
 		return false;
 	}
@@ -230,6 +237,7 @@ bool NVMeFixPlugin::PM::registerPowerStates(ControllerEntry& entry, const NVMe::
 		SYSLOG(Log::PM, "registerPowerDriver failed with 0x%x", status);
 		delete[] entry.powerStates;
 		entry.powerStates = nullptr;
+		entry.nstates = 0;
 		return false;
 	}
 	return true;
@@ -324,7 +332,7 @@ void NVMePMProxy::applyPowerState(unsigned long powerStateOrdinal) {
 IOReturn NVMePMProxy::setPowerState(unsigned long powerStateOrdinal, IOService *whatDevice) {
 	DBGLOG(Log::PM, "setPowerState %lu", powerStateOrdinal);
 
-	if (powerStateOrdinal == 0)
+	if (powerStateOrdinal == 0 || !entry)
 		return kIOPMAckImplied;
 
 	auto& plugin = NVMeFixPlugin::globalPlugin();

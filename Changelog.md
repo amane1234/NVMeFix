@@ -1,6 +1,7 @@
 NVMeFix Changelog
 =================
 #### v1.1.4
+- Fixed potential memory corruption, thx @kmiit
 - Fixed the OEM names written by OpenCore never being read, so the Dell and ASUS board quirks did not apply
 - Fixed OEM names found in the device tree being discarded by the NVRAM fallback, and cut by one character without a NUL
 - A change of power source gets a fresh set of APST retries
