@@ -263,6 +263,10 @@ private:
 	/* Minimum idle time of the legacy APST formula (Linux' default primary APST timeout) */
 	static constexpr uint64_t minIdleTimeMs {100};
 
+	/* Default nvme-hmb-max-mb (Linux' max_host_mem_size_mb) */
+	static constexpr uint64_t defaultHostMemoryMB {128};
+	struct HostMemory;
+
 	struct ControllerEntry {
 		IOService* controller {nullptr};
 		/* Optional ps-max-latency-us-ac / ps-max-latency-us-battery overrides, UINT64_MAX when unset */
@@ -307,6 +311,8 @@ private:
 		IOBufferMemoryDescriptor* identify {nullptr};
 		bool activePM {false}; // Protected by the entry lock, as is the last manual power setting.
 		bool restorePS0 {false};
+		/* The SSD may use this memory until reboot: it outlives the entry (nvme_hmb.cpp) */
+		HostMemory* hostMemory {nullptr};
 
 		explicit ControllerEntry(IOService* c) : controller(c), lck(IOLockAlloc()) {
 			atomic_init(&tickleMissed, false);
@@ -358,7 +364,10 @@ private:
 	IOReturn APSTenabled(ControllerEntry&, bool&);
 	IOReturn dumpAPST(ControllerEntry&, int npss);
 	IOReturn NVMeFeatures(ControllerEntry&, unsigned fid, unsigned* dword11, IOBufferMemoryDescriptor* desc,
-							 uint32_t* res, bool set);
+							 uint32_t* res, bool set, const uint32_t* dwords12to15 = nullptr);
+	void setupHMB(ControllerEntry&, const NVMe::nvme_id_ctrl*);
+	void enableHMB(ControllerEntry&);
+	IOReturn HMBenabled(ControllerEntry&, bool& enabled);
 	ControllerEntry* entryForController(IOService*) const;
 	struct PM {
 		bool init(ControllerEntry&, const NVMe::nvme_id_ctrl*, APSTState);

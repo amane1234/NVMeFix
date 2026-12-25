@@ -13,6 +13,7 @@ The following features are implemented:
 
 - Autonomous Power State Transition to reduce idle power consumption of the controller.
 - Host-driver active power state management.
+- Host Memory Buffer for SSDs without DRAM.
 - Workaround for timeout panics on certain controllers (VMware, Samsung PM981).
 
 Other incompatibilities with third-party SSDs may be addressed provided enough information is
@@ -25,7 +26,7 @@ hibernation with full disk encryption on.
 Building
 --------
 
-The APST table, the quirk tables and the ASPM L1.2 programming are written in Rust in `NVMeFixCoreRust` and
+The APST table, the Host Memory Buffer plan, the quirk tables and the ASPM L1.2 programming are written in Rust in `NVMeFixCoreRust` and
 are used by default; see `NVMeFix/nvmefix_core.h`. This needs [Rust](https://rustup.rs) with the
 `x86_64-apple-darwin` target (the build adds it with `rustup` when missing). To build without Rust, with the
 original C++: `xcodebuild -configuration Release NVMEFIX_RUST=NO`. The tests in `tests/` (`python3
@@ -95,6 +96,13 @@ replace `ps-max-latency-us` while the Mac runs on AC power or on battery, for ex
 AC for responsiveness and a higher one on battery for deeper idle states. APST is reconfigured when the
 power source changes. Without them NVMeFix does not watch the power source.
 
+SSDs without DRAM may ask for a Host Memory Buffer (HMB), memory of the Mac in which they keep their
+mapping tables. NVMeFix gives it to them as Linux does, up to 128 MiB per SSD. The memory stays reserved until
+reboot, and it is enabled again after a sleep that reset the SSD. SSDs behind Thunderbolt do not get one.
+`nvme-hmb-max-mb` (little-endian 8-byte property of the SSD's PCI device) changes the limit, 0 turns the buffer
+off for that SSD, and `-nvmefnohmb` turns it off for all. Use it when a Mac no longer boots or an SSD
+misbehaves.
+
 Diagnostics
 -----------
 
@@ -107,6 +115,9 @@ APST enable status, as read back from the controller, is posted to the IONVMeCon
 `apst` key, and the requested status to `apst-requested`. If they differ, or the configuration could not
 be confirmed, NVMeFix retries after 1, 5 and 30 seconds, and again after the next power transition.
 `reset-generation` counts the times the controller lost its power settings without a power transition.
+
+An SSD that asks for a Host Memory Buffer gets `nvmef-hmb-status` (`enabled`, or why it is not) and
+`nvmef-hmb-size` (bytes in use) on the IONVMeController. Without them the SSD did not ask for a buffer.
 
 The SSD and its upstream bridge get `nvmef-aspm-supported` and `nvmef-aspm-enabled` (bit 0 L0s, bit 1 L1)
 and, when they have the L1 PM Substates capability, `nvmef-l1ss-supported` and `nvmef-l1ss-enabled`

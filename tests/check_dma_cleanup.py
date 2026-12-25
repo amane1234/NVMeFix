@@ -44,7 +44,7 @@ template<class T> struct Member {
     T value{};
     T& get(void*) { return value; }
 };
-struct Command { struct { unsigned dword11; } features; };
+struct Command { struct { unsigned dword11, dword12, dword13, dword14, dword15; } features; };
 struct NVMeFixPlugin {
     IODMACommand dma{};
     int acquired = 0, returned = 0;
@@ -71,7 +71,7 @@ struct NVMeFixPlugin {
         Member<void*> controller;
         Member<uint32_t> result;
     } AppleNVMeRequest; } kextMembers;
-    IOReturn NVMeFeatures(ControllerEntry&,unsigned,unsigned*,IOBufferMemoryDescriptor*,uint32_t*,bool);
+    IOReturn NVMeFeatures(ControllerEntry&,unsigned,unsigned*,IOBufferMemoryDescriptor*,uint32_t*,bool,const uint32_t* = nullptr);
 };
 """
 checks = r"""
@@ -89,7 +89,10 @@ int main() {
             return &p->dma;
         };
         unsigned word = 1;
-        auto status = plugin.NVMeFeatures(entry,12,&word,&buffer,nullptr,true);
+        const uint32_t extra[4] {2, 3, 4, 5};
+        auto status = plugin.NVMeFeatures(entry,12,&word,&buffer,nullptr,true,extra);
+        auto& sent = plugin.kextMembers.AppleNVMeRequest.command.value.features;
+        if (f == Success) assert(sent.dword11 == 1 && sent.dword12 == 2 && sent.dword13 == 3 && sent.dword14 == 4 && sent.dword15 == 5);
         assert((status == 0) == (f == Success));
         assert(plugin.acquired == (f != Acquire && f != Buffer));
         assert(plugin.acquired == plugin.returned && !plugin.dma.active && !buffer.active);

@@ -59,8 +59,8 @@ bool NVMeFixPlugin::PM::init(ControllerEntry& entry, const NVMe::nvme_id_ctrl* c
 	reinterpret_cast<IOService*>(root)->joinPMtree(entry.pm);
 
 	// A failed Set Features at boot still needs a retry when the controller wakes, and the ASPM
-	// L1.2 settings may not survive a power transition.
-	if ((ctrl->apsta & 1) || entry.l1ssRequested)
+	// L1.2 settings and the host memory buffer may not survive a power transition.
+	if ((ctrl->apsta & 1) || entry.l1ssRequested || entry.hostMemory)
 		entry.controller->registerInterestedDriver(entry.pm);
 
 	return settle(entry, ctrl, state);
@@ -145,7 +145,9 @@ bool NVMeFixPlugin::PM::settle(ControllerEntry& entry, const NVMe::nvme_id_ctrl*
 }
 
 bool NVMeFixPlugin::PM::refresh(ControllerEntry& entry, const NVMe::nvme_id_ctrl* ctrl) {
-	return settle(entry, ctrl, plugin.applyAPST(entry, ctrl));
+	auto state = plugin.applyAPST(entry, ctrl);
+	plugin.enableHMB(entry);
+	return settle(entry, ctrl, state);
 }
 
 // The controller lost its power settings without a power transition we saw, e.g. a controller reset.

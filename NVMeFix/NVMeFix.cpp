@@ -586,6 +586,7 @@ void NVMeFixPlugin::handleController(ControllerEntry& entry) {
 #endif
 
 	auto state = applyAPST(entry, ctrl);
+	setupHMB(entry, ctrl);
 	if (!PM.init(entry, ctrl, state))
 		SYSLOG(Log::PM, "Failed to initialise power management");
 }
@@ -637,7 +638,8 @@ fail:
 }
 
 IOReturn NVMeFixPlugin::NVMeFeatures(ControllerEntry& entry, unsigned fid, unsigned* dword11,
-										IOBufferMemoryDescriptor* desc, uint32_t* res, bool set) {
+										IOBufferMemoryDescriptor* desc, uint32_t* res, bool set,
+										const uint32_t* dwords12to15) {
 	auto ret = kIOReturnSuccess;
 
 	bool prepared {false};
@@ -672,6 +674,13 @@ IOReturn NVMeFixPlugin::NVMeFeatures(ControllerEntry& entry, unsigned fid, unsig
 
 			if (dword11)
 				kextMembers.AppleNVMeRequest.command.get(req).features.dword11 = *dword11;
+			if (dwords12to15) {
+				auto& features = kextMembers.AppleNVMeRequest.command.get(req).features;
+				features.dword12 = dwords12to15[0];
+				features.dword13 = dwords12to15[1];
+				features.dword14 = dwords12to15[2];
+				features.dword15 = dwords12to15[3];
+			}
 			if (desc) {
 				kextMembers.AppleNVMeRequest.prpDescriptor.get(req) = desc;
 				ret = reinterpret_cast<IODMACommand*>(req)->prepare(0, desc->getLength());

@@ -161,6 +161,8 @@ struct NVMeFixPlugin {
     bool tickleHooked = true;
     atomic_int onAC = -1;
     unsigned linkReapplied = 0;
+    unsigned hmbEnabled = 0;
+    void enableHMB(ControllerEntry& entry) { if (entry.hostMemory) ++hmbEnabled; }
     void reapplyLinkPM(ControllerEntry& entry) { if (entry.l1ssRequested) ++linkReapplied; }
     struct {
         struct {
@@ -511,6 +513,17 @@ int main() {
         drive.wake();
         drive.wake();
         assert(plugin.linkReapplied == 2);
+    }
+    {
+        // A host memory buffer subscribes even without APST and is enabled again on each wake.
+        Drive drive;
+        drive.id->apsta = 0;
+        drive.entry.hostMemory = reinterpret_cast<NVMeFixPlugin::HostMemory*>(&drive);
+        drive.start();
+        assert(drive.subscribed && !plugin.hmbEnabled);
+        drive.wake();
+        drive.wake();
+        assert(plugin.hmbEnabled == 2);
     }
     {
         // Without the activityTickle hook active PM would lower the power state under I/O.

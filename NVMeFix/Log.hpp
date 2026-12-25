@@ -20,6 +20,7 @@ namespace Log {
 static constexpr auto Plugin {"nvmef"},
 					 APST {"apst"},
 					 PM {"pm"},
+					 HMB {"hmb"},
 					 Quirks {"quirks"},
 					 Feature {"feature"},
 					 Disasm {"disasm"};

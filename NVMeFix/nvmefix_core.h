@@ -5,7 +5,7 @@
 //
 // The parts of NVMeFix that compute on data from the SSD and its PCIe link, implemented in Rust
 // (NVMeFixCoreRust, linked as target/obj/nvmefix_core.o): the APST table and operational power states from the
-// Identify Controller data, the quirk tables, and the ASPM L1.2 timing and register sequence of pcie_l1ss.hpp.
+// Identify Controller data, the Host Memory Buffer plan, the quirk tables, and the ASPM L1.2 timing and register sequence of pcie_l1ss.hpp.
 // A build with NVMEFIX_RUST=NO keeps the C++ (NVMEFIX_RUST_NO is then defined). tests/check_core.py compares
 // the two.
 //
@@ -49,6 +49,25 @@ bool nvmefix_apst_table(const uint8_t *id_ctrl, size_t size, bool no_deepest_ps,
 /* The operational power states from the lowest-power to the highest into states[32]: their number, -1 for
  * invalid identify data. */
 int32_t nvmefix_operational_states(const uint8_t *id_ctrl, size_t size, uint8_t *states);
+
+/* The Host Memory Buffer to allocate for an SSD: size bytes (min_size at least) in chunks of max_chunk, halved
+ * down to min_chunk while the allocation fails, and max_descs chunks at most */
+#define NVMEFIX_HMB_MAX_DESCS 512
+typedef struct {
+	uint64_t size, min_size, max_chunk, min_chunk;
+	uint32_t max_descs, reserved;
+} nvmefix_hmb_plan;
+
+/* struct nvme_host_mem_buf_desc */
+typedef struct {
+	uint64_t addr;
+	uint32_t pages, reserved;
+} nvmefix_hmb_desc;
+
+/* false, with a zeroed plan, when the SSD wants no buffer or needs more than max_bytes */
+bool nvmefix_hmb_plan_for(const uint8_t *id_ctrl, size_t size, uint64_t max_bytes, nvmefix_hmb_plan *out);
+/* false, with a zeroed descriptor, unless the range is made of whole 4096 byte pages */
+bool nvmefix_hmb_describe(uint64_t addr, uint64_t size, nvmefix_hmb_desc *out);
 
 /* The quirk tables of nvme_quirks.cpp. The OEM strings are NUL-terminated in buffers of size bytes, NULL when
  * not found; mn and fr are the identify fields (40 and 8 bytes, padded with spaces). */

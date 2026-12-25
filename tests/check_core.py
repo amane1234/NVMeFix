@@ -1,5 +1,5 @@
 """Compare NVMeFixCoreRust with the C++ it replaced (the NVMEFIX_RUST_NO code of the sources, taken from the
-files as they are), under ASan/UBSan: the APST table and operational states on random identify data, the quirk
+files as they are), under ASan/UBSan: the APST table, operational states and HMB plan on random identify data, the quirk
 tables on every listed and random ID and string, and the ASPM L1.2 sequence, access by access, on random
 configuration spaces. Needs cargo (rustup) on PATH."""
 from pathlib import Path
@@ -32,6 +32,7 @@ def fallback(s, marker):
 
 apst = text("nvme_apst.cpp")
 pm = text("nvme_pm.cpp")
+hmb = text("nvme_hmb.cpp")
 quirks = text("nvme_quirks.cpp")
 quirks_hpp = text("nvme_quirks.hpp")
 
@@ -62,6 +63,12 @@ generated = "\n".join([
     "static int refApst(RefEntry& entry, const NVMe::nvme_id_ctrl* ctrl, NVMe::nvme_feat_auto_pst* apstTable,\n"
     "\t\tuint64_t latencyLimitUs, uint64_t minIdleTimeMs) {\n\tint max_ps {-1};\n"
     + fallback(apst, "nvmefix_apst_table(") + "\treturn max_ps;\n}",
+    # the plan and descriptors of the host memory buffer
+    "constexpr uint64_t HostPage = 4096;",
+    "static bool refHmbPlan(const NVMe::nvme_id_ctrl* ctrl, uint64_t maxBytes, nvmefix_hmb_plan& plan) {\n"
+    + fallback(hmb, "return nvmefix_hmb_plan_for(") + "}",
+    "static bool refHmbDescribe(uint64_t address, uint64_t size, nvmefix_hmb_desc& desc) {\n"
+    + fallback(hmb, "return nvmefix_hmb_describe(") + "}",
     # the operational states of registerPowerStates()
     "static unsigned refOperational(const NVMe::nvme_id_ctrl* ctrl, uint8_t* operationalPS) {\n\tunsigned op {};\n"
     + fallback(pm, "nvmefix_operational_states(") + "\tsize_t idx {1};\n"

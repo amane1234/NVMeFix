@@ -1,6 +1,7 @@
 //! The parts of NVMeFix that compute on data from the SSD and its PCIe link, in Rust, with the C ABI of
 //! NVMeFix/nvmefix_core.h:
 //!   - apst.rs:   the APST table and the operational power states from the Identify Controller data
+//!   - hmb.rs:    the Host Memory Buffer the SSD asks for and its descriptors
 //!   - quirks.rs: the quirk tables (PCI IDs, boards, model and firmware strings)
 //!   - l1ss.rs:   ASPM L1.2 timing and the register sequence of pcie_l1ss.hpp
 //!
@@ -12,6 +13,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 pub mod apst;
+pub mod hmb;
 pub mod l1ss;
 pub mod quirks;
 
@@ -80,6 +82,22 @@ pub unsafe extern "C" fn nvmefix_operational_states(id_ctrl: *const u8, size: us
         Some(n) => n as i32,
         None => -1,
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nvmefix_hmb_plan_for(id_ctrl: *const u8, size: usize, max_bytes: u64, out: *mut hmb::Plan) -> bool {
+    let Some(out) = out.as_mut() else { return false };
+    let plan = hmb::plan(bytes(id_ctrl, size), max_bytes);
+    *out = plan.unwrap_or_default();
+    plan.is_some()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nvmefix_hmb_describe(addr: u64, size: u64, out: *mut hmb::Desc) -> bool {
+    let Some(out) = out.as_mut() else { return false };
+    let desc = hmb::desc(addr, size);
+    *out = desc.unwrap_or_default();
+    desc.is_some()
 }
 
 #[no_mangle]

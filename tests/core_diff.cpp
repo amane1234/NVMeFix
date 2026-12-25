@@ -12,9 +12,9 @@
 #include <uuid/uuid.h>
 #include "linux_types.h"
 #include "nvme.h"
+#include "nvmefix_core.h"
 #include "reference.inc"
 #include "pcie_l1ss.hpp"
-#include "nvmefix_core.h"
 
 static uint64_t g_seed = 0x9e3779b97f4a7c15ull;
 static uint64_t rnd() {
@@ -85,6 +85,48 @@ static void checkPowerStates() {
     CHECK(!nvmefix_apst_table(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl) - 1, false, 1, &policy, &rust), "short");
     CHECK(!nvmefix_apst_table(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl), false, 1, nullptr, &rust), "no policy");
     free(ctrl);
+}
+
+// ---------------------------------------------------------------- host memory buffer
+
+static uint32_t pages() {
+    switch (below(5)) {
+        case 0: return 0;
+        case 1: return below(64);
+        case 2: return below(65536);
+        case 3: return (uint32_t)rnd();
+        default: return 0xFFFFFFFF;
+    }
+}
+
+static long g_plans = 0;
+static void checkHmb() {
+    auto ctrl = static_cast<NVMe::nvme_id_ctrl*>(calloc(1, sizeof(NVMe::nvme_id_ctrl)));
+    ctrl->hmpre = pages();
+    ctrl->hmmin = chance(70) ? below(4096) : pages();
+    ctrl->hmminds = chance(70) ? below(2048) : pages();
+    ctrl->hmmaxd = (uint16_t)(chance(50) ? below(32) : rnd());
+    uint64_t max = chance(60) ? 128ull << 20 : chance(20) ? UINT64_MAX : chance(50) ? below(1 << 30) : rnd();
+    nvmefix_hmb_plan ref, rust;
+    bool ok = refHmbPlan(ctrl, max, ref);
+    CHECK(ok == nvmefix_hmb_plan_for(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl), max, &rust), "HMB plan");
+    CHECK(memcmp(&ref, &rust, sizeof(ref)) == 0, "HMB plan differs (%u %u %u %u)", ctrl->hmpre, ctrl->hmmin, ctrl->hmminds, ctrl->hmmaxd);
+    if (ok) {
+        g_plans++;
+        CHECK(rust.size <= max && rust.size >= rust.min_size && rust.size <= 1ull << 30 && !(rust.size % 4096), "size");
+        CHECK(rust.min_chunk <= rust.size && rust.min_chunk <= rust.max_chunk && rust.min_chunk >= 4096, "chunks");
+        CHECK(!(rust.max_chunk & (rust.max_chunk - 1)) && rust.max_descs && rust.max_descs <= NVMEFIX_HMB_MAX_DESCS, "descs");
+        CHECK(rust.max_chunk * rust.max_descs >= rust.size, "the descriptors reach the size");
+    }
+    CHECK(!nvmefix_hmb_plan_for(reinterpret_cast<uint8_t*>(ctrl), sizeof(*ctrl) - 1, max, &rust), "short");
+    free(ctrl);
+
+    uint64_t addr = chance(50) ? rnd() & ~4095ull : chance(50) ? rnd() : 0 - (uint64_t)below(4) * 4096;
+    uint64_t size = chance(50) ? (uint64_t)below(4096) * 4096 : rnd();
+    if (chance(30)) size &= ~4095ull;
+    nvmefix_hmb_desc a, b;
+    CHECK(refHmbDescribe(addr, size, a) == nvmefix_hmb_describe(addr, size, &b), "HMB descriptor");
+    CHECK(memcmp(&a, &b, sizeof(a)) == 0, "HMB descriptor differs");
 }
 
 // ---------------------------------------------------------------- quirks
@@ -243,6 +285,8 @@ static void checkL1ss() {
 int main() {
     long cases = getenv("CASES") ? atol(getenv("CASES")) : 100000;
     for (long i = 0; i < cases; i++) checkPowerStates();
+    for (long i = 0; i < cases; i++) checkHmb();
+    CHECK(g_plans > cases / 20, "%ld HMB plans", g_plans);
     checkCoreQuirks();
     checkPciQuirks();
     checkBoardQuirks();
