@@ -128,14 +128,15 @@ static void checkPciQuirks() {
 
 static void checkBoardQuirks() {
     static const char* vendors[] = {"Dell Inc.", "ASUSTeK COMPUTER INC.", "Dell Inc", "ASUSTeK", ""};
-    static const char* names[] = {"XPS 15 9550", "Precision 5510", "PRIME B350M-A", "PRIME Z370-A", "XPS 15 9560", ""};
-    static const uint32_t devices[] = {0xa802, 0xa804, 0xa808};
+    static const char* names[] = {"XPS 15 9550", "Precision 5510", "PRIME B350M-A", "PRIME Z370-A", "XPS 15 9560", "LXKT-ZXEG-N6", ""};
+    static const uint32_t devices[] = {0xa802, 0xa804, 0xa808, 0x5009};
     for (auto dev : devices) for (auto v : vendors) for (auto p : names) for (auto b : names) for (int found = 0; found < 8; found++) {
+        uint32_t vid = dev == 0x5009 ? 0x15b7 : 0x144d;
         char vendor[64] {}, product[64] {}, board[64] {};
         strcpy(vendor, v); strcpy(product, p); strcpy(board, b);
         bool fv = found & 1, fp = found & 2, fb = found & 4;
-        unsigned ref = NVMe::refBoardQuirks(0x144d, dev, vendor, product, board, fv, fp, fb);
-        unsigned rust = nvmefix_board_quirks(0x144d, dev, fv ? vendor : nullptr, fp ? product : nullptr, fb ? board : nullptr, 64);
+        unsigned ref = NVMe::refBoardQuirks(vid, dev, vendor, product, board, fv, fp, fb);
+        unsigned rust = nvmefix_board_quirks(vid, dev, fv ? vendor : nullptr, fp ? product : nullptr, fb ? board : nullptr, 64);
         CHECK(ref == rust, "board quirks %x vs %x (%x %s %s %s %d)", ref, rust, dev, v, p, b, found);
     }
 }

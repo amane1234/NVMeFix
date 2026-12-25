@@ -13,6 +13,7 @@
 #define SYSLOG(...) ((void)0)
 using IOReturn = int;
 using IOPMPowerFlags = unsigned;
+using IODirection = int;
 constexpr int kIOReturnSuccess = 0, kIOReturnNoResources = 1, kIODirectionIn = 1, kIODirectionOut = 2;
 constexpr int kIOPMAckImplied = 0, IOPMAckImplied = 0, kIOPMDeviceUsable = 4;
 constexpr int kIOPMPowerStateVersion1 = 1, kIOPMPowerOn = 2, kIOPMPreventIdleSleep = 8;
@@ -74,7 +75,8 @@ bool runPending() {
 void drainPending() { while (runPending()) {} }
 bool rootAvailable = true;
 namespace NVMe {
-enum nvme_quirks { NVME_QUIRK_NONE = 0, NVME_QUIRK_NO_APST = 16, NVME_QUIRK_NO_DEEPEST_PS = 32 };
+enum nvme_quirks { NVME_QUIRK_NONE = 0, NVME_QUIRK_NO_APST = 16, NVME_QUIRK_NO_DEEPEST_PS = 32,
+                   NVME_QUIRK_APST_BUF_512 = 1 << 25 };
 }
 
 struct IOLock {
@@ -90,7 +92,11 @@ void IOLockUnlock(IOLock* lock) { lock->mutex.unlock(); }
 struct IOBufferMemoryDescriptor {
     std::vector<uint8_t> bytes;
     static auto withCapacity(size_t size, int) {
-        return new IOBufferMemoryDescriptor{std::vector<uint8_t>(size)};
+        return new IOBufferMemoryDescriptor{std::vector<uint8_t>(size, 0xA5)}; // IOKit does not zero it
+    }
+    static auto withOptions(int direction, size_t size, size_t alignment) {
+        assert(size == alignment);
+        return withCapacity(size, direction);
     }
     size_t getLength() const { return bytes.size(); }
     void* getBytesNoCopy() { return bytes.data(); }
@@ -171,6 +177,7 @@ struct NVMeFixPlugin {
     void releaseEntry(ControllerEntry&);
     uint64_t latencyLimit(const ControllerEntry&) const;
     bool apstAllowed(const ControllerEntry&) const;
+    static IOBufferMemoryDescriptor* apstBuffer(const ControllerEntry&, IODirection);
     APSTState applyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*);
     IOReturn configureAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, bool&, IOBufferMemoryDescriptor*);
     IOReturn verifyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, const IOBufferMemoryDescriptor*, bool&, bool&);
@@ -193,8 +200,12 @@ struct NVMeFixPlugin {
             } else *result = drive.manualPS;
             return 0;
         }
-        assert(fid == NVMe::NVME_FEAT_AUTO_PST && buffer->getLength() == sizeof(drive.table));
+        // A controller with the quirk transfers 512 bytes; the part after the table must be zero.
+        size_t length = entry.quirks & NVMe::NVME_QUIRK_APST_BUF_512 ? 512 : sizeof(drive.table);
+        assert(fid == NVMe::NVME_FEAT_AUTO_PST && buffer->getLength() == length);
         if (set) {
+            for (size_t i = sizeof(drive.table); i < length; ++i)
+                assert(!static_cast<uint8_t*>(buffer->getBytesNoCopy())[i]);
             ++drive.sets;
             if (drive.failSets) { --drive.failSets; return kIOReturnNoResources; }
             if (drive.rejectSet) return kIOReturnNoResources;
@@ -238,6 +249,7 @@ struct Drive : IOService {
     Drive() {
         entry.identify = IOBufferMemoryDescriptor::withCapacity(sizeof(*id), kIODirectionIn);
         id = static_cast<NVMe::nvme_id_ctrl*>(entry.identify->getBytesNoCopy());
+        memset(id, 0, sizeof(*id));
         id->apsta = 1;
         id->npss = 5;
         unsigned exit[] = {2500, 6000, 25000}, enter[] = {1500, 10000, 176000};
@@ -536,6 +548,13 @@ int main() {
         drive.start();
         assert(drive.table.entries[0] == (100U << 8 | 3U << 3));
         assert(drive.table.entries[3] == 0 && drive.table.entries[4] == 0);
+    }
+    {
+        // A controller that transfers 512 bytes for the table gets a zeroed buffer of that size.
+        Drive drive;
+        drive.entry.quirks = NVMe::NVME_QUIRK_APST_BUF_512;
+        drive.start();
+        assert(drive.enabled && drive.entry.apstConfirmed && drive.table.entries[0] == (100U << 8 | 3U << 3));
     }
     {
         // No state within either tolerance: APST off, active PM takes over.

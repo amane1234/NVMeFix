@@ -124,6 +124,16 @@ static constexpr struct pci_device_id nvme_id_table[] = {
 		NVME_QUIRK_NO_DEEPEST_PS, },
 	{ 0x025e, 0xf1ac,   /* Solidigm P44 Pro SSDPFKKW020X7 */
 		NVME_QUIRK_NO_DEEPEST_PS, },
+	{ 0x126f, 0x1001,   /* Silicon Motion generic */
+		NVME_QUIRK_NO_DEEPEST_PS |
+				NVME_QUIRK_IGNORE_DEV_SUBNQN, },
+	{ 0x126f, 0x2262,   /* Silicon Motion generic */
+		NVME_QUIRK_NO_DEEPEST_PS, },
+	{ 0x15b7, 0x5009,   /* Sandisk SN550 */
+		NVME_QUIRK_NO_DEEPEST_PS, },
+	{ 0x1344, 0x6001,   /* Micron 2100AI/AT NVMe SSD */
+		NVME_QUIRK_APST_BUF_512, },
+	/* Linux lists the Kingston A2000 (0x2646, 0x2263) here; see core_quirks for its broken firmware */
 
 	/* Should be taken care of by IONVMeFamily */
 #if 0
@@ -267,6 +277,13 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 															!strcmp(boardName, "PRIME Z370-A")))
 			ret |=  NVME_QUIRK_NO_APST;
 	}
+
+	/*
+	 * NVMe SSD drops off the PCIe bus after system idle
+	 * for 10 hours on a Lenovo N60z board.
+	 */
+	if (foundBoard && !strcmp(boardName, "LXKT-ZXEG-N6"))
+		ret |= NVME_QUIRK_NO_APST;
 #endif
 
 	if (platform)

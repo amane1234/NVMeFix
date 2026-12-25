@@ -14,6 +14,7 @@ pub const MEDIUM_PRIO_SQ: u32 = 1 << 7;
 pub const IGNORE_DEV_SUBNQN: u32 = 1 << 8;
 pub const DISABLE_WRITE_ZEROES: u32 = 1 << 9;
 pub const SIMPLE_SUSPEND: u32 = 1 << 10;
+pub const APST_BUF_512: u32 = 1 << 25;
 
 /// nvme_id_table: (vendor, device, quirks)
 const PCI: &[(u32, u32, u32)] = &[
@@ -39,6 +40,11 @@ const PCI: &[(u32, u32, u32)] = &[
     (0x1e49, 0x0021, NO_DEEPEST_PS),                  // ZHITAI TiPro5000 NVMe SSD
     (0x1e49, 0x0041, NO_DEEPEST_PS),                  // ZHITAI TiPro7000 NVMe SSD
     (0x025e, 0xf1ac, NO_DEEPEST_PS),                  // Solidigm P44 Pro SSDPFKKW020X7
+    (0x126f, 0x1001, NO_DEEPEST_PS | IGNORE_DEV_SUBNQN), // Silicon Motion generic
+    (0x126f, 0x2262, NO_DEEPEST_PS),                  // Silicon Motion generic
+    (0x15b7, 0x5009, NO_DEEPEST_PS),                  // Sandisk SN550
+    (0x1344, 0x6001, APST_BUF_512),                   // Micron 2100AI/AT NVMe SSD
+    // Linux lists the Kingston A2000 (0x2646, 0x2263) here; see CORE for its broken firmware
 ];
 
 /// The quirks of nvme_id_table for a PCI vendor and device ID
@@ -46,23 +52,29 @@ pub fn pci(vendor: u32, device: u32) -> u32 {
     PCI.iter().filter(|e| e.0 == vendor && e.1 == device).fold(0, |q, e| q | e.2)
 }
 
-/// check_vendor_combination_bug(): Samsung SSDs that misbehave in particular Dell laptops and ASUS boards. The
+/// check_vendor_combination_bug(): Samsung SSDs that misbehave in particular Dell laptops and ASUS boards, and a
+/// Lenovo board where any SSD does. The
 /// OEM strings are None when they were not found, otherwise the bytes before their NUL.
 pub fn board(vendor: u32, device: u32, oem_vendor: Option<&[u8]>, oem_product: Option<&[u8]>, oem_board: Option<&[u8]>) -> u32 {
+    let mut quirks = 0;
     if vendor == 0x144d && device == 0xa802 && oem_product.is_some() && oem_vendor.is_some() {
         // SM951, PM951 and 950 PRO drop off the bus with APST in their deepest state in two Dell laptops
         let product = oem_product.unwrap_or_default();
         if oem_vendor == Some(b"Dell Inc.") && (product == b"XPS 15 9550" || product == b"Precision 5510") {
-            return NO_DEEPEST_PS;
+            quirks |= NO_DEEPEST_PS;
         }
     } else if vendor == 0x144d && device == 0xa804 && oem_vendor.is_some() && oem_board.is_some() {
         // 960 EVO drops off the bus after suspend on these ASUS boards
         let board = oem_board.unwrap_or_default();
         if oem_vendor == Some(b"ASUSTeK COMPUTER INC.") && (board == b"PRIME B350M-A" || board == b"PRIME Z370-A") {
-            return NO_APST;
+            quirks |= NO_APST;
         }
     }
-    0
+    // the SSD drops off the bus after hours of idle on a Lenovo N60z board
+    if oem_board == Some(b"LXKT-ZXEG-N6") {
+        quirks |= NO_APST;
+    }
+    quirks
 }
 
 /// core_quirks: (vendor, model, firmware, quirks); None matches anything
@@ -113,6 +125,9 @@ mod tests {
         assert_eq!(board(0x144d, 0xa802, Some(b"Dell Inc."), Some(b"XPS 15 9550"), None), NO_DEEPEST_PS);
         assert_eq!(board(0x144d, 0xa802, Some(b"Dell Inc."), None, None), 0);
         assert_eq!(board(0x144d, 0xa804, Some(b"ASUSTeK COMPUTER INC."), None, Some(b"PRIME Z370-A")), NO_APST);
+        assert_eq!(board(0x15b7, 0x5009, None, None, Some(b"LXKT-ZXEG-N6")), NO_APST);
+        assert_eq!(pci(0x15b7, 0x5009), NO_DEEPEST_PS);
+        assert_eq!(pci(0x1344, 0x6001), APST_BUF_512);
         assert_eq!(core(0x2646, &field::<40>(b"A2000"), &field::<8>(b"S5Z42105")), NO_DEEPEST_PS);
         // the firmware field must hold only spaces after the string
         assert_eq!(core(0x2646, &field::<40>(b"A2000"), &field::<8>(b"S5Z42106")), 0);

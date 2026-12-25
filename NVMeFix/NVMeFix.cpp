@@ -47,7 +47,7 @@ static_assert(sizeof(nvmefix_l1ss_timing) == sizeof(L1SS::Timing) &&
 			  static_cast<uint32_t>(L1SS::Result::LinkLost) == 7 && static_cast<uint32_t>(L1SS::Result::Enabled) == 0,
 			  "L1SS layout (l1ss.rs)");
 static_assert(NVMe::NVME_QUIRK_NO_APST == (1 << 4) && NVMe::NVME_QUIRK_NO_DEEPEST_PS == (1 << 5) &&
-			  NVMe::NVME_QUIRK_SIMPLE_SUSPEND == (1 << 10), "quirk bits (quirks.rs)");
+			  NVMe::NVME_QUIRK_SIMPLE_SUSPEND == (1 << 10) && NVMe::NVME_QUIRK_APST_BUF_512 == (1 << 25), "quirk bits (quirks.rs)");
 #endif
 
 static NVMeFixPlugin plugin;

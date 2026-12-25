@@ -349,6 +349,7 @@ private:
 	IOReturn identify(ControllerEntry&,IOBufferMemoryDescriptor*&);
 	uint64_t latencyLimit(const ControllerEntry&) const;
 	bool apstAllowed(const ControllerEntry&) const;
+	static IOBufferMemoryDescriptor* apstBuffer(const ControllerEntry&, IODirection);
 	APSTState applyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*);
 	IOReturn configureAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, bool& enabled, IOBufferMemoryDescriptor*);
 	IOReturn verifyAPST(ControllerEntry&, const NVMe::nvme_id_ctrl*, const IOBufferMemoryDescriptor*, bool& enabled, bool& matches);

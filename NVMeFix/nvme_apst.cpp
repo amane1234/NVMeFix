@@ -36,6 +36,27 @@ bool NVMeFixPlugin::apstAllowed(const ControllerEntry& entry) const {
 	return !(entry.quirks & NVMe::nvme_quirks::NVME_QUIRK_NO_APST) && latencyLimit(entry) > 0;
 }
 
+/* A zeroed buffer for the APST table, nullptr on failure */
+IOBufferMemoryDescriptor* NVMeFixPlugin::apstBuffer(const ControllerEntry& entry, IODirection direction) {
+	/*
+	 * Some controllers transfer 512 bytes for the 256 byte table. Give them a 512 byte buffer, aligned
+	 * to its size so that it never crosses a page and the extra bytes stay inside it.
+	 */
+	constexpr size_t quirkSize {512};
+	auto desc = entry.quirks & NVMe::nvme_quirks::NVME_QUIRK_APST_BUF_512 ?
+		IOBufferMemoryDescriptor::withOptions(direction, quirkSize, quirkSize) :
+		IOBufferMemoryDescriptor::withCapacity(sizeof(NVMe::nvme_feat_auto_pst), direction);
+	if (!desc)
+		return nullptr;
+	auto bytes = desc->getBytesNoCopy();
+	if (!bytes) {
+		desc->release();
+		return nullptr;
+	}
+	memset(bytes, 0, desc->getLength());
+	return desc;
+}
+
 /**
  * Returns the APST state the controller reports after the configuration, which is what the power policy
  * must follow. entry.apstConfirmed tells whether that state and the table are the ones requested.
@@ -47,7 +68,7 @@ NVMeFixPlugin::APSTState NVMeFixPlugin::applyAPST(ControllerEntry& entry, const 
 		return APSTState::Disabled;
 	}
 
-	auto table = IOBufferMemoryDescriptor::withCapacity(sizeof(NVMe::nvme_feat_auto_pst), kIODirectionOut);
+	auto table = apstBuffer(entry, kIODirectionOut);
 	if (!table) {
 		SYSLOG(Log::APST, "Failed to create APST table descriptor");
 		entry.apstConfirmed = false;
@@ -129,7 +150,7 @@ IOReturn NVMeFixPlugin::configureAPST(ControllerEntry& entry, const NVMe::nvme_i
 	if (!apstTable)
 		return kIOReturnNoResources;
 
-	memset(apstTable, 0, sizeof(*apstTable));
+	memset(apstTable, 0, apstDesc->getLength()); // Also on a retry
 	int max_ps {-1};
 	const uint64_t latencyLimitUs = latencyLimit(entry);
 #if defined(NVMEFIX_RUST)
@@ -241,7 +262,7 @@ IOReturn NVMeFixPlugin::configureAPST(ControllerEntry& entry, const NVMe::nvme_i
 IOReturn NVMeFixPlugin::verifyAPST(ControllerEntry& entry, const NVMe::nvme_id_ctrl* ctrl,
 								   const IOBufferMemoryDescriptor* written, bool& enabled, bool& matches) {
 	matches = false;
-	auto readDesc = IOBufferMemoryDescriptor::withCapacity(sizeof(NVMe::nvme_feat_auto_pst), kIODirectionIn);
+	auto readDesc = apstBuffer(entry, kIODirectionIn);
 	if (!readDesc)
 		return kIOReturnNoResources;
 	auto read = static_cast<NVMe::nvme_feat_auto_pst*>(readDesc->getBytesNoCopy());
@@ -251,7 +272,6 @@ IOReturn NVMeFixPlugin::verifyAPST(ControllerEntry& entry, const NVMe::nvme_id_c
 		readDesc->release();
 		return kIOReturnNoResources;
 	}
-	memset(read, 0, sizeof(*read));
 
 	uint32_t res {};
 	auto ret = NVMeFeatures(entry, NVMe::NVME_FEAT_AUTO_PST, nullptr, readDesc, &res, false);
@@ -273,7 +293,7 @@ IOReturn NVMeFixPlugin::verifyAPST(ControllerEntry& entry, const NVMe::nvme_id_c
 
 IOReturn NVMeFixPlugin::APSTenabled(ControllerEntry& entry, bool& enabled) {
 	uint32_t res {};
-	auto table = IOBufferMemoryDescriptor::withCapacity(sizeof(NVMe::nvme_feat_auto_pst), kIODirectionIn);
+	auto table = apstBuffer(entry, kIODirectionIn);
 	if (!table)
 		return kIOReturnNoResources;
 	auto ret = NVMeFeatures(entry, NVMe::NVME_FEAT_AUTO_PST, nullptr, table, &res, false);
@@ -290,8 +310,7 @@ IOReturn NVMeFixPlugin::dumpAPST(ControllerEntry& entry, int npss) {
 	assert(entry.controller);
 
 	IOReturn ret = kIOReturnSuccess;
-	auto apstDesc = IOBufferMemoryDescriptor::withCapacity(sizeof(NVMe::nvme_feat_auto_pst),
-														   kIODirectionIn);
+	auto apstDesc = apstBuffer(entry, kIODirectionIn);
 	if (!apstDesc) {
 		SYSLOG(Log::APST, "Failed to create APST table descriptor");
 		return kIOReturnNoResources;
@@ -302,7 +321,6 @@ IOReturn NVMeFixPlugin::dumpAPST(ControllerEntry& entry, int npss) {
 		apstDesc->release();
 		return kIOReturnNoResources;
 	}
-	memset(apstTable, '\0', apstDesc->getLength());
 
 	ret = NVMeFeatures(entry, NVMe::NVME_FEAT_AUTO_PST, nullptr, apstDesc, nullptr, false);
 	if (ret != kIOReturnSuccess) {

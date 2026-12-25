@@ -109,6 +109,11 @@ enum nvme_quirks : unsigned long long {
 	 * Prevent tag overlap between queues
 	 */
 	NVME_QUIRK_SHARED_TAGS                  = (1 << 13),
+
+	/*
+	 * The controller fetches 512 bytes for the 256 byte APST table
+	 */
+	NVME_QUIRK_APST_BUF_512			= (1 << 25),
 };
 
 template <typename T>

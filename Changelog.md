@@ -20,6 +20,7 @@ NVMeFix Changelog
 - Added APST quirks from Linux: Kingston SKC2000, ZHITAI TiPro5000/TiPro7000, Solidigm P44 Pro and Samsung Portable SSD X5 (no deepest power state), Kioxia CD6-V KCD6XVUL6T40 (no APST)
 - Switched APST to the Linux two-tier idle policy for lower wake-up latency (`-nvmefapstlegacy` restores the old formula)
 - Added `apst-*` device properties to tune APST timeouts and latency tolerances
+- Added the power management quirks of Linux 7.4 that were missing: WD/SanDisk SN550 and Silicon Motion 126f:1001/126f:2262 (no deepest power state), Lenovo LXKT-ZXEG-N6 board (no APST), Micron 2100AI/AT (512 byte APST buffer)
 
 #### v1.1.3
 - Added constants for macOS 26 support
