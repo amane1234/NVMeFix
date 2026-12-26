@@ -236,7 +236,8 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 	}
 
 	if (!foundProduct || !foundVendor || !foundBoard) {
-		auto ser = EfiRuntimeServices::get();
+		// Other plugins may be calling EFI at the same time, which is not reentrant
+		auto ser = EfiRuntimeServices::get(true);
 		if (!ser)
 			DBGLOG(Log::Quirks, "Failed to get EFI services");
 		else {
@@ -246,6 +247,7 @@ static nvme_quirks check_vendor_combination_bug(uint32_t vendor, uint32_t device
 				foundVendor = getEFIProp(ser, u"oem-vendor", vendorName);
 			if (!foundBoard)
 				foundBoard = getEFIProp(ser, u"oem-board", boardName);
+			ser->put();
 		}
 	}
 

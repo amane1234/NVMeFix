@@ -52,8 +52,16 @@ struct NVStorage {
 constexpr int EFI_SUCCESS = 0;
 struct EfiRuntimeServices {
     static inline int LiluVendorGuid;
-    static EfiRuntimeServices* get() { static EfiRuntimeServices s; return &s; }
+    static inline bool locked;
+    static EfiRuntimeServices* get(bool lock = false) {
+        static EfiRuntimeServices s;
+        assert(!locked);
+        locked = lock;
+        return &s;
+    }
+    void put() { assert(locked); locked = false; }
     int getVariable(const char16_t* name, void*, uint32_t*, uint64_t* size, void* out) {
+        assert(locked); // other plugins call EFI too
         std::string key;
         while (*name) key += static_cast<char>(*name++);
         if (!efi.count(key)) return 1;
@@ -73,6 +81,7 @@ tail = r"""
 }
 static void expect(const char* p, const char* v, const char* b) {
     check_vendor_combination_bug(0, 0);
+    assert(!EfiRuntimeServices::locked);
     assert(gotProduct == p && gotVendor == v && gotBoard == b);
     iodt.clear(); nvram.clear(); efi.clear();
 }
